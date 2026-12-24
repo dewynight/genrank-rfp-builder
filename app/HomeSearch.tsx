@@ -77,16 +77,14 @@ export function HomeSearch() {
   }
 
   return (
-    <section className="search-panel" aria-labelledby="category-search-title">
-      <div className="panel-head" style={{ marginBottom: 10 }}>
-        <h2 id="category-search-title" style={{ fontSize: 17 }}>
-          카테고리 찾기
-        </h2>
-        <span className="panel-note">GenRank.com 한국 인덱스의 전체 카테고리에서 검색합니다</span>
-      </div>
-      <form className="search-row" onSubmit={onSubmit} role="search">
+    <div className="ed-search" aria-labelledby="category-search-title">
+      <form className="ed-search-form" onSubmit={onSubmit} role="search">
+        <label id="category-search-title" className="ed-search-label" htmlFor="category-search">
+          전체 카테고리 검색
+        </label>
         <input
-          className="input"
+          id="category-search"
+          className="ed-search-input"
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -95,58 +93,56 @@ export function HomeSearch() {
           maxLength={100}
           enterKeyHint="search"
         />
-        <button className="btn btn-primary" type="submit" disabled={status === 'loading'}>
+        <button className="ed-search-btn" type="submit" disabled={status === 'loading'}>
           {status === 'loading' ? '검색 중…' : '검색'}
         </button>
       </form>
+      <span className="ed-search-hint">GenRank.com 한국 인덱스 전체 카테고리(622개)에서 찾습니다</span>
 
-      {message && <p className="search-state">{message}</p>}
+      {message && <p className="ed-search-state">{message}</p>}
 
       {status === 'error' && error && (
-        <div className="search-state" role="alert">
+        <div className="ed-search-state" role="alert">
           <p>
             <span className="status-code is-missing">{error.code}</span> {error.message}
           </p>
           {error.code === 'API_KEY_MISSING' ? (
             <p style={{ marginTop: 6 }}>
               서버에 <span className="inline-code">GENRANK_API_KEY</span>가 설정되면 검색이 동작합니다. 아래
-              &lsquo;바로 시작하기&rsquo; 목록은 키 없이도 열립니다.
+              카테고리 인덱스는 키 없이도 열립니다.
             </p>
           ) : null}
         </div>
       )}
 
       {status === 'done' && (
-        <div className="search-results" aria-live="polite">
+        <div className="ed-search-results" aria-live="polite">
           {results.length === 0 ? (
-            <p className="search-state">
-              &lsquo;{query.trim()}&rsquo;에 해당하는 카테고리를 찾지 못했습니다. 다른 단어로 검색하거나 아래 목록에서
-              골라 주세요.
+            <p className="ed-search-state">
+              &lsquo;{query.trim()}&rsquo;에 해당하는 카테고리를 찾지 못했습니다. 다른 단어로 검색하거나 아래
+              인덱스에서 골라 주세요.
             </p>
           ) : (
             <>
-              <p className="search-state" style={{ paddingBottom: 4 }}>
+              <p className="ed-search-state">
                 {total}개 중 {results.length}개 표시
               </p>
               {results.map((cat) => (
-                <Link key={cat.key} href={`/c/${cat.key}`} className="search-result">
-                  <span>
-                    <span className="name">{cat.name_ko ?? cat.name_en}</span>
-                    <span className="path" style={{ marginLeft: 10 }}>
-                      {cat.key}
-                    </span>
-                  </span>
-                  <span className="meta">
+                <Link key={cat.key} href={`/c/${cat.key}`} className="ed-search-result">
+                  <span className="name">{cat.name_ko ?? cat.name_en}</span>
+                  <span className="ed-search-key mono">{cat.key}</span>
+                  <span className="ed-search-meta">
                     {typeof cat.questions === 'number' ? `질문 ${cat.questions}개` : ''}
                     {typeof cat.questions === 'number' && typeof cat.brands === 'number' ? ' · ' : ''}
                     {typeof cat.brands === 'number' ? `브랜드 ${cat.brands.toLocaleString('en-US')}곳` : ''}
                   </span>
+                  <span className="ed-search-go">RFP 열기 →</span>
                 </Link>
               ))}
             </>
           )}
         </div>
       )}
-    </section>
+    </div>
   );
 }

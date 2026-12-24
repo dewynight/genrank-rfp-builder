@@ -3,23 +3,42 @@ import Link from 'next/link';
 
 import { ApiKeyMissing } from '@/components/ApiKeyMissing';
 import { ErrorScreen } from '@/components/ErrorScreen';
-import { HomeInsightsSection } from '@/components/HomeInsightsSection';
-import { MyShortlistPanel } from '@/components/MyShortlistPanel';
-import { SamplePreviewSection } from '@/components/SamplePreviewSection';
-import { WeeklyMoversPanel } from '@/components/WeeklyMoversPanel';
-import { GenRankError, getCategoryQuestions, getCategoryRankings, getRuns, serializeError } from '@/lib/genrank';
+import { BinderWatchlist } from '@/components/v3/BinderWatchlist';
+import { CategoryIndex, type DirectoryEntry } from '@/components/v3/CategoryIndex';
+import { CliffBarsSvg } from '@/components/v3/CliffBarsSvg';
+import { RfpStudio } from '@/components/v3/RfpStudio';
+import { WeeklyDiffSvg } from '@/components/v3/WeeklyDiffSvg';
+import { formatNumber, formatScore, rankDelta, todayIsoDateKst } from '@/lib/format';
 import {
-  COMPARE_CATEGORY_KEYS,
-  SAMPLE_CATEGORY_KEY,
-  buildCategoryInsight,
-  buildSampleCandidates,
-  buildVendorQuestions,
-  type CategoryInsight,
-} from '@/lib/insights';
+  GenRankError,
+  getCategoryQuestions,
+  getCategoryRankings,
+  getRuns,
+  serializeError,
+} from '@/lib/genrank';
+import { buildCategoryInsight, type CategoryInsight } from '@/lib/insights';
 import { CURATED_CATEGORIES, getRequirementSeeds } from '@/lib/presets';
-import { genrankCategoryUrl } from '@/lib/urls';
+import {
+  buildCliffCategory,
+  collectMovers,
+  groupBoundaryMovers,
+  type CliffCategory,
+} from '@/lib/reading';
+import {
+  STUDIO_CATEGORY_META,
+  STUDIO_DEFAULTS,
+  STUDIO_TOP_N,
+  buildFocusExample,
+  scoreStudioCandidates,
+  sortStudioScores,
+  type StudioCategoryData,
+} from '@/lib/studio';
+import { genrankCategoryUrl, genrankEntityUrl, genrankQuestionUrl } from '@/lib/urls';
 import type { SerializedGenRankError } from '@/lib/error-types';
-import type { CategoryQuestionsResponse, CategoryRankingsResponse } from '@/lib/types';
+import type {
+  CategoryQuestionsResponse,
+  CategoryRankingsResponse,
+} from '@/lib/types';
 
 import { HomeSearch } from './HomeSearch';
 
@@ -32,6 +51,15 @@ export const metadata: Metadata = {
 interface EditionInfo {
   week_start: string;
   methodology_version: string | null;
+}
+
+const STUDIO_KEYS = STUDIO_CATEGORY_META.map((m) => m.key);
+const DIRECTORY_EXTRA_KEYS = CURATED_CATEGORIES.map((c) => c.key).filter(
+  (k) => !STUDIO_KEYS.includes(k),
+);
+
+function tabFor(key: string): string {
+  return STUDIO_CATEGORY_META.find((m) => m.key === key)?.tab ?? key;
 }
 
 export default async function HomePage() {
@@ -56,169 +84,474 @@ export default async function HomePage() {
     }
   }
 
-  // Real GenRank.com API v2 data for the home page: 4 category comparisons + sample preview.
-  // Every number rendered from here is computed in lib/insights.ts; failures degrade quietly.
-  const [rankResults, questionData] = await Promise.all([
+  // One round of parallel requests, all cached for an hour by the GenRank client:
+  //  - the four studio categories with their full top 50 (charts + studio candidates)
+  //  - the remaining curated categories with top 5 (directory leader + gap)
+  //  - the four studio categories' registered questions (AI 노출 점검 질문)
+  const [studioResults, extraResults, questionResults] = await Promise.all([
     Promise.allSettled(
-      COMPARE_CATEGORY_KEYS.map((key) => getCategoryRankings(key, { language: 'ko', limit: 50 })),
+      STUDIO_KEYS.map((key) => getCategoryRankings(key, { language: 'ko', limit: 50 })),
     ),
-    getCategoryQuestions(SAMPLE_CATEGORY_KEY, { language: 'ko', limit: 30 })
-      .then((res) => res.data as CategoryQuestionsResponse)
-      .catch(() => null),
+    Promise.allSettled(
+      DIRECTORY_EXTRA_KEYS.map((key) => getCategoryRankings(key, { language: 'ko', limit: 5 })),
+    ),
+    Promise.allSettled(
+      STUDIO_KEYS.map((key) => getCategoryQuestions(key, { language: 'ko', limit: 30 })),
+    ),
   ]);
 
   const rankingsByKey = new Map<string, CategoryRankingsResponse>();
-  COMPARE_CATEGORY_KEYS.forEach((key, index) => {
-    const result = rankResults[index];
-    if (result && result.status === 'fulfilled') {
-      rankingsByKey.set(key, result.value.data);
-    }
+  STUDIO_KEYS.forEach((key, index) => {
+    const result = studioResults[index];
+    if (result && result.status === 'fulfilled') rankingsByKey.set(key, result.value.data);
+  });
+  DIRECTORY_EXTRA_KEYS.forEach((key, index) => {
+    const result = extraResults[index];
+    if (result && result.status === 'fulfilled') rankingsByKey.set(key, result.value.data);
   });
 
-  const insights: CategoryInsight[] = COMPARE_CATEGORY_KEYS.map((key) => rankingsByKey.get(key))
-    .filter((data): data is CategoryRankingsResponse => Boolean(data))
-    .map((data) => buildCategoryInsight(data));
+  const questionsByKey = new Map<string, CategoryQuestionsResponse>();
+  STUDIO_KEYS.forEach((key, index) => {
+    const result = questionResults[index];
+    if (result && result.status === 'fulfilled') questionsByKey.set(key, result.value.data);
+  });
 
-  const sampleData = rankingsByKey.get(SAMPLE_CATEGORY_KEY) ?? null;
-  const sampleInsight = insights.find((i) => i.key === SAMPLE_CATEGORY_KEY) ?? null;
-  const sampleCandidates = sampleData ? buildSampleCandidates(sampleData, 5) : [];
-  const sampleSeeds = getRequirementSeeds(SAMPLE_CATEGORY_KEY);
-  const vendorQuestions = buildVendorQuestions(sampleSeeds, 3);
+  /* ---------------- Studio data (client split-pane) ---------------- */
+  const studioData: StudioCategoryData[] = STUDIO_CATEGORY_META.flatMap((meta) => {
+    const data = rankingsByKey.get(meta.key);
+    if (!data) return [];
+    const q = questionsByKey.get(meta.key) ?? null;
+    const firstQuestion = q && q.questions.length > 0 ? q.questions[0] : null;
+    return [
+      {
+        key: meta.key,
+        tab: meta.tab,
+        name: data.category.name_ko ?? data.category.name_en,
+        weekStart: data.week_start,
+        previousWeek: data.previous_week,
+        methodologyVersion: data.methodology_version,
+        totalBrands: data.total,
+        rows: data.rankings
+          .slice()
+          .sort((a, b) => a.rank - b.rank)
+          .slice(0, STUDIO_TOP_N),
+        question: firstQuestion ? { text: firstQuestion.text, slug: firstQuestion.slug } : null,
+        questionTotal: q?.total ?? q?.questions.length ?? 0,
+        seeds: getRequirementSeeds(meta.key),
+      },
+    ];
+  });
+
+  const weekStart = studioData[0]?.weekStart ?? edition?.week_start ?? null;
+  const previousWeek = studioData[0]?.previousWeek ?? null;
+  const methodologyVersion = studioData[0]?.methodologyVersion ?? edition?.methodology_version ?? null;
+
+  /* ---------------- Reading charts ---------------- */
+  const cliffCategories: CliffCategory[] = STUDIO_CATEGORY_META.flatMap((meta) => {
+    const data = rankingsByKey.get(meta.key);
+    if (!data) return [];
+    const cliff = buildCliffCategory(data, meta.tab);
+    return cliff ? [cliff] : [];
+  });
+
+  const movers = collectMovers(
+    STUDIO_CATEGORY_META.flatMap((meta) => {
+      const data = rankingsByKey.get(meta.key);
+      return data ? [{ data, tab: meta.tab }] : [];
+    }),
+    12,
+  );
+  const boundaryGroups = groupBoundaryMovers(movers);
+
+  const focusExample = studioData[0] ? buildFocusExample(studioData[0]) : null;
+
+  // Chart 1 editorial highlights, computed from the same responses.
+  const densestCluster = cliffCategories.slice().sort((a, b) => b.top6SharePct - a.top6SharePct)[0] ?? null;
+  const biggestCliff = cliffCategories
+    .filter((c) => c.cliffDropPct !== null)
+    .sort((a, b) => (b.cliffDropPct ?? 0) - (a.cliffDropPct ?? 0))[0] ?? null;
+  const tightestRace = studioData
+    .map((c) => {
+      const leader = c.rows[0];
+      const second = c.rows[1];
+      if (!leader || !second || leader.score <= 0) return null;
+      return {
+        tab: c.tab,
+        name: c.name,
+        leaderName: leader.name,
+        gapPct: Math.round(((leader.score - second.score) / leader.score) * 1000) / 10,
+      };
+    })
+    .filter(
+      (v): v is { tab: string; name: string; leaderName: string; gapPct: number } => Boolean(v),
+    )
+    .sort((a, b) => a.gapPct - b.gapPct)[0] ?? null;
+
+  // Focus-sensitivity figures for the pull quote (groupware default vs full exposure).
+  const focusCat = studioData[0] ?? null;
+  const focusCatDefault = focusCat
+    ? sortStudioScores(
+        scoreStudioCandidates(focusCat.rows.slice(0, 5), STUDIO_DEFAULTS.focus, focusCat.rows[0]?.score ?? 0),
+      )
+    : [];
+  const focusCatFull = focusCat
+    ? sortStudioScores(scoreStudioCandidates(focusCat.rows.slice(0, 5), 100, focusCat.rows[0]?.score ?? 0))
+    : [];
+
+  /* ---------------- Category directory (12 curated) ---------------- */
+  const directoryEntries: DirectoryEntry[] = CURATED_CATEGORIES.map((cat) => {
+    const data = rankingsByKey.get(cat.key);
+    const insight: CategoryInsight | null = data ? buildCategoryInsight(data) : null;
+    return { cat, insight };
+  });
+
+  const today = todayIsoDateKst();
 
   return (
-    <main className="page">
-      <section className="hero">
-        <p className="eyebrow">GenRank.com API v2 · 벤더 선정 워크플로</p>
-        <h1>
-          요구조건을 고르면,
-          <br />
-          숏리스트와 견적 요청서가 나옵니다.
-        </h1>
-        <p className="lead">
-          예산·규모·필수 기능·중요도를 정하면 GenRank.com의 AI 추천 순위를 바탕으로 후보 3~5곳을 비교하고,
-          그대로 보낼 수 있는 RFP 체크리스트와 평가표를 바로 만듭니다. 아래에서 이번 주 실제 데이터로 만든
-          평가표·RFP 미리보기와 주간 인사이트를 먼저 확인해 보세요.
-        </p>
-        <div className="hero-actions">
-          <a className="btn btn-primary" href="#sample">
-            이번 주 샘플 평가·RFP 보기 ↓
-          </a>
-          <a className="btn" href="#insights">
-            데이터 인사이트 보기
-          </a>
-          <a className="btn" href="#categories">
-            카테고리 고르기
-          </a>
-        </div>
-        {edition ? (
-          <div className="edition-line">
-            <span>
-              한국 인덱스 최신 완료 주차 <strong>{edition.week_start}</strong>
-            </span>
-            {edition.methodology_version ? <span>방법론 v{edition.methodology_version}</span> : null}
-            <span>
-              데이터 출처 <strong>GenRank.com</strong>
-            </span>
-          </div>
-        ) : null}
-      </section>
+    <main className="page ed-page">
+      {/* ---------- Masthead line ---------- */}
+      <div className="ed-masthead">
+        <span>
+          GENRANK.COM API v2 · 주간 AI 추천 순위 → 견적 요청서(RFP)
+        </span>
+        <span className="ed-masthead-meta">
+          {weekStart ? (
+            <>
+              한국 인덱스 <strong>{weekStart} 주차</strong>
+              {methodologyVersion ? <> · 방법론 v{methodologyVersion}</> : null}
+            </>
+          ) : null}
+          {' · '}
+          <strong>Source: GenRank.com</strong>
+        </span>
+      </div>
 
       {keyMissing ? (
         <ApiKeyMissing context="카테고리 순위를 불러오려면 서버에 GenRank.com API 키가 필요합니다." />
       ) : null}
       {upstreamError ? <ErrorScreen error={upstreamError} fallbackHref="/" /> : null}
 
-      <div className="section" style={{ marginTop: keyMissing || upstreamError ? 22 : 0 }}>
-        <HomeSearch />
-      </div>
-
-      <SamplePreviewSection
-        insight={sampleInsight}
-        candidates={sampleCandidates}
-        vendorQuestions={vendorQuestions}
-        genrankQuestions={questionData}
-        requirementTotal={sampleSeeds.length}
-      />
-
-      <HomeInsightsSection insights={insights} />
-
-      {insights.length > 0 ? (
-        <section className="section" id="weekly" aria-labelledby="weekly-title">
-          <div className="section-head">
-            <h2 id="weekly-title">매주 다시 오는 이유 — 주간 변동 추적과 내 숏리스트</h2>
-            <span className="sub">
-              GenRank.com은 매주 일요일 새 주차를 측정합니다
-              {edition?.week_start ? ` · ${edition.week_start} 주차 기준` : ''}
-            </span>
-          </div>
-          <div className="two-col">
-            <WeeklyMoversPanel insights={insights} />
-            <MyShortlistPanel currentWeek={edition?.week_start ?? null} />
-          </div>
+      {/* ---------- 1. Editorial split-pane studio (above the fold) ---------- */}
+      {studioData.length > 0 ? (
+        <section className="ed-studio" id="studio" aria-label="RFP 스튜디오 — 실시간 견적 요청서 미리보기">
+          <RfpStudio categories={studioData} today={today} />
         </section>
       ) : null}
 
-      <section className="section" id="categories" aria-labelledby="categories-title">
-        <div className="section-head">
-          <h2 id="categories-title">바로 시작하기</h2>
-          <span className="sub">카테고리를 고르면 숏리스트 빌더가 열립니다 · 실제 카테고리 키 기준</span>
-        </div>
-        <div className="category-grid">
-          {CURATED_CATEGORIES.map((cat) => (
-            <div key={cat.key} className="category-card">
-              <Link href={`/c/${cat.key}`} className="card-main">
-                <span className="group">{cat.group}</span>
-                <span className="name">{cat.name}</span>
-                <span className="blurb">{cat.blurb}</span>
-                <span className="arrow">숏리스트 만들기 →</span>
-              </Link>
-              <a
-                className="card-source"
-                href={genrankCategoryUrl(cat.key)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                GenRank 원문 순위 ↗
-              </a>
+      {/* ---------- 2. Reading the index — two inline SVG charts ---------- */}
+      {cliffCategories.length > 0 ? (
+        <section className="ed-section" id="reading" aria-labelledby="reading-title">
+          <header className="ed-section-head">
+            <p className="ed-kicker">이번 주 데이터 읽기 · Reading the index</p>
+            <h2 id="reading-title">
+              상위 6곳에 쏠린 추천,
+              <br />
+              그리고 10위에서 11위로 떨어지는 절벽.
+            </h2>
+            <p className="ed-sub">
+              {weekStart} 주차 · 방법론 v{methodologyVersion} · GenRank.com 한국 인덱스{' '}
+              {cliffCategories.length}개 카테고리 실제 응답에서 계산
+            </p>
+          </header>
+
+          <p className="ed-lede">
+            GenRank.com API v2의 주간 순위 응답 <span className="mono">score·rank·previous_rank</span>만으로
+            계산했습니다. 이번 주 4개 카테고리에서 가장 쏠린 곳은{' '}
+            <strong>{densestCluster?.name}</strong> — 상위 6곳이 상위 50곳 점수 합의{' '}
+            <strong className="num">{formatNumber(densestCluster?.top6SharePct ?? 0, 1)}%</strong>를 차지하고, 가장
+            깊은 절벽은 <strong>{biggestCliff?.name}</strong>의 10위{' '}
+            <span className="num">{biggestCliff?.cliffUpper?.name}</span>(
+            {formatScore(biggestCliff?.cliffUpper?.score ?? 0)})에서 11위{' '}
+            <span className="num">{biggestCliff?.cliffLower?.name}</span>(
+            {formatScore(biggestCliff?.cliffLower?.score ?? 0)})로 넘어가는{' '}
+            <strong className="num">−{formatNumber(biggestCliff?.cliffDropPct ?? 0, 1)}%</strong>입니다. 1위 경쟁이
+            가장 치열한 곳은 <strong>{tightestRace?.name}</strong>(1위 {tightestRace?.leaderName}) — 1위와 2위의
+            격차가 <strong className="num">{formatNumber(tightestRace?.gapPct ?? 0, 1)}%</strong>입니다.
+          </p>
+
+          <figure className="ed-figure" id="chart-cliff">
+            <figcaption className="ed-figure-head">
+              <span className="ed-figure-no">FIG. 01</span>
+              <h3>1위를 100으로 둔 상위 11곳 — 6곳 다음, 어디서 꺾이는가</h3>
+            </figcaption>
+            <p className="ed-figure-desc">
+              막대 1~6위(진한 초록)가 이번 주 AI 추천의 ‘쏠림 구간’, 7~10위는 모래색, 11위는 빈 막대입니다. 10위에서
+              11위로 넘어갈 때 꺾이는 폭이 5% 이상이면 붉은 점선으로 표시했습니다.
+            </p>
+
+            <div className="ed-cliff-grid">
+              {cliffCategories.map((cat) => (
+                <figure key={cat.key} className="ed-cliff">
+                  <figcaption>
+                    <span className="ed-cliff-cat">{cat.name}</span>
+                    <span className="ed-cliff-leader">
+                      1위 {cat.leader.name} {formatScore(cat.leader.score)}점 · 전체{' '}
+                      {formatNumber(cat.totalBrands, 0)}곳
+                    </span>
+                  </figcaption>
+                  <CliffBarsSvg category={cat} />
+                  <dl className="ed-cliff-stats">
+                    <div>
+                      <dt>상위 6곳 집중</dt>
+                      <dd>{formatNumber(cat.top6SharePct, 1)}%</dd>
+                    </div>
+                    <div>
+                      <dt>상위 5곳 집중</dt>
+                      <dd>{formatNumber(cat.top5SharePct, 1)}%</dd>
+                    </div>
+                    <div>
+                      <dt>10→11위 절벽</dt>
+                      <dd className={(cat.cliffDropPct ?? 0) >= 5 ? 'is-cliff' : undefined}>
+                        {cat.cliffDropPct !== null ? `−${formatNumber(cat.cliffDropPct, 1)}%` : '—'}
+                      </dd>
+                    </div>
+                  </dl>
+                </figure>
+              ))}
             </div>
-          ))}
+
+            <div className="ed-legend" aria-hidden="true">
+              <span>
+                <i style={{ background: '#1c4532' }} />1~6위
+              </span>
+              <span>
+                <i style={{ background: '#c9bb98' }} />7~10위
+              </span>
+              <span>
+                <i className="is-empty" />11위
+              </span>
+            </div>
+
+            <p className="ed-basis">
+              계산 기준: GenRank.com API v2{' '}
+              <span className="mono">GET /categories/{'{key}'}/rankings?language=ko&amp;limit=50</span> 응답의{' '}
+              <span className="mono">score·rank</span> {weekStart} 주차(방법론 v{methodologyVersion}). 상대 점수 =
+              해당 순위 score ÷ 1위 score × 100 · 상위 6곳 집중 = 1~6위 score 합 ÷ 표시된 상위 50곳 score 합 × 100 ·
+              10→11위 절벽 = (10위 score − 11위 score) ÷ 10위 score × 100. 비교 카테고리:{' '}
+              {cliffCategories.map((cat, idx) => (
+                <span key={cat.key}>
+                  {idx > 0 ? ', ' : ''}
+                  <a href={genrankCategoryUrl(cat.key)} target="_blank" rel="noopener noreferrer">
+                    {cat.name} GenRank 원문 ↗
+                  </a>
+                </span>
+              ))}
+              . 점수는 같은 카테고리·같은 주차 안에서만 비교합니다.
+            </p>
+          </figure>
+
+          {movers.length > 0 ? (
+            <figure className="ed-figure" id="chart-weekly">
+              <figcaption className="ed-figure-head">
+                <span className="ed-figure-no">FIG. 02</span>
+                <h3>
+                  {previousWeek} → {weekStart}, 경계를 넘은 브랜드
+                </h3>
+              </figcaption>
+              <p className="ed-figure-desc">
+                속이 빈 점이 전주({previousWeek}) 순위, 채운 점이 이번 주({weekStart}) 순위입니다. 세로 점선 두 개가
+                ‘기본 숏리스트’인 상위 5위와 상위 10위 경계 — 이 선을 넘은 브랜드는 다음 주 숏리스트가 그대로 달라집니다.
+              </p>
+
+              <div className="ed-diff-layout">
+                <div className="ed-diff-chart">
+                  <WeeklyDiffSvg movers={movers} weekStart={weekStart ?? ''} previousWeek={previousWeek ?? ''} />
+                  <p className="ed-diff-caption">
+                    음영 행 = 상위 5위 또는 10위 경계를 넘은 브랜드 · 이름을 누르면 GenRank.com 리포트가 열립니다.
+                  </p>
+                  <p className="ed-diff-links">
+                    GenRank 리포트:{' '}
+                    {movers.map((m, idx) => (
+                      <span key={`${m.categoryKey}-${m.id}`}>
+                        {idx > 0 ? ' · ' : ''}
+                        <a href={genrankEntityUrl(m.slug)} target="_blank" rel="noopener noreferrer">
+                          {m.name} ↗
+                        </a>
+                      </span>
+                    ))}
+                  </p>
+                </div>
+
+                <div className="ed-boundary">
+                  {boundaryGroups.map((group) => (
+                    <div key={group.key} className="ed-boundary-group">
+                      <h4>
+                        {group.label}
+                        <span>{group.hint}</span>
+                      </h4>
+                      <ul>
+                        {group.items.map((m) => {
+                          const delta = rankDelta(m.to, m.from);
+                          return (
+                            <li key={`${m.categoryKey}-${m.id}`} className="ed-boundary-item">
+                              <span className="ed-boundary-cat">{m.categoryTab}</span>
+                              <Link href={`/b/${m.id}`} className="ed-boundary-name">
+                                {m.name}
+                              </Link>
+                              <span className="num ed-boundary-move">
+                                전주 {m.from}위 → 이번 주 {m.to}위{' '}
+                                <strong className={`delta-${delta.direction}`}>{delta.text}</strong>
+                              </span>
+                              <a
+                                className="ed-inline-src"
+                                href={genrankEntityUrl(m.slug)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                GenRank 리포트 ↗
+                              </a>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {focusExample ? (
+                <div className="ed-pullquote">
+                  <div>
+                    <p className="ed-pullquote-kicker">이번 주 변동이 RFP를 바꾸는 지점</p>
+                    <p className="ed-pullquote-text">
+                      {focusExample.leaderSwap ? (
+                        <>
+                          {focusExample.categoryTab} 1위가 전주 {focusExample.leaderSwap.previousLeaderName}에서 이번 주{' '}
+                          <strong>{focusExample.leaderSwap.leaderName}</strong>로 바뀌었습니다.{' '}
+                        </>
+                      ) : null}
+                      기본 가중(노출 {STUDIO_DEFAULTS.focus} : 모멘텀 {100 - STUDIO_DEFAULTS.focus})에서{' '}
+                      <strong>{focusExample.candidateName}</strong>의 예시 순위는 {focusExample.atDefaultRank}위(가중{' '}
+                      <span className="num">{formatNumber(focusExample.atDefaultWeighted, 1)}</span>점)이고, 노출
+                      100%로 두면 {focusExample.atFullExposureRank}위(가중{' '}
+                      <span className="num">{formatNumber(focusExample.atFullExposureWeighted, 1)}</span>점)입니다
+                      (GenRank {focusExample.genrankRank}위). 같은 이번 주 데이터라도 평가 중점에 따라 RFP의 후보
+                      순서와 1순위가 바뀝니다. 위 스튜디오에서 ‘평가 중점’ 슬라이더를 움직여 확인하세요.
+                    </p>
+                  </div>
+                  {focusCat && focusCatDefault.length > 0 && focusCatFull.length > 0 ? (
+                    <div className="ed-pullquote-table">
+                      <div>
+                        <span className="ed-pullquote-label">노출 {STUDIO_DEFAULTS.focus} : 모멘텀 {100 - STUDIO_DEFAULTS.focus}</span>
+                        <ol>
+                          {focusCatDefault.map((c) => (
+                            <li key={c.row.id}>
+                              <span className="num">{c.weightedRank}위</span> {c.row.name}{' '}
+                              <span className="num">{formatNumber(c.weighted, 1)}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                      <div>
+                        <span className="ed-pullquote-label">노출 100 : 모멘텀 0</span>
+                        <ol>
+                          {focusCatFull.map((c) => (
+                            <li key={c.row.id}>
+                              <span className="num">{c.weightedRank}위</span> {c.row.name}{' '}
+                              <span className="num">{formatNumber(c.weighted, 1)}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <p className="ed-basis">
+                계산 기준: GenRank.com API v2 각 카테고리 <span className="mono">rankings</span> 응답의{' '}
+                <span className="mono">rank·previous_rank</span>({weekStart} 주차 vs 전주 {previousWeek}, 방법론 v
+                {methodologyVersion}). 상위 15위 안에서 ① 5위·10위 경계를 넘었거나 ② 3계단 이상 움직였거나 ③ 1위가
+                바뀐 브랜드를 <span className="mono">{movers.length}</span>곳 추렸습니다. ‘예시 순위·가중 점수’는 노출
+                {STUDIO_DEFAULTS.focus}·모멘텀{100 - STUDIO_DEFAULTS.focus} 가중으로 계산한 자체 평가이며 GenRank.com
+                공식 순위가 아닙니다. Source: GenRank.com
+              </p>
+            </figure>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* ---------- 3. Category index + saved RFP watchlist ---------- */}
+      <section className="ed-section" id="categories" aria-labelledby="categories-title">
+        <header className="ed-section-head">
+          <p className="ed-kicker">카테고리 인덱스 · Directory</p>
+          <h2 id="categories-title">12개 카테고리, 이번 주 1위와 1위 격차.</h2>
+          <p className="ed-sub">
+            {weekStart
+              ? `GenRank.com 한국 인덱스 ${weekStart} 주차 · 모든 순위·점수는 API v2 응답에서 가져옵니다`
+              : '모든 순위·점수는 GenRank.com 한국 인덱스 API v2 응답에서 가져옵니다'}
+          </p>
+        </header>
+
+        <HomeSearch />
+
+        <div className="ed-index-layout">
+          <CategoryIndex entries={directoryEntries} />
+          <BinderWatchlist currentWeek={weekStart} />
         </div>
-        <p className="insight-basis">
-          모든 카테고리·브랜드 순위와 점수는 GenRank.com 한국 인덱스 API v2 응답에서 가져오며, 각 카드와 페이지에서
-          GenRank.com 원문으로 바로 이동할 수 있습니다. Source: GenRank.com
+
+        <p className="ed-basis">
+          모든 카테고리·브랜드 순위와 점수는 GenRank.com 한국 인덱스 API v2 응답에서 가져오며, 각 행에서
+          GenRank.com 원문 순위로 바로 이동할 수 있습니다. Source: GenRank.com
         </p>
       </section>
 
-      <section className="section" id="how" aria-labelledby="how-title">
-        <div className="section-head">
-          <h2 id="how-title">이렇게 동작합니다</h2>
-        </div>
-        <div className="how-it-works">
-          <div className="how-step">
-            <span className="step-no">01</span>
+      {/* ---------- 4. How it works (quiet closing) ---------- */}
+      <section className="ed-section" id="how" aria-labelledby="how-title">
+        <header className="ed-section-head">
+          <p className="ed-kicker">이렇게 동작합니다</p>
+          <h2 id="how-title">스튜디오에서 확인하고, 빌더에서 내보냅니다.</h2>
+        </header>
+        <ol className="ed-flow">
+          <li>
+            <span className="ed-flow-no">01</span>
             <h3>후보 고르기</h3>
             <p>
-              GenRank.com 주간 순위 상위 50곳 중 3~5곳을 고릅니다. 순위, 점수, 전주 대비 변동은 모두
-              GenRank.com의 이번 주 에디션 값입니다.
+              GenRank.com 주간 순위 상위 50곳 중 3~5곳을 고릅니다. 순위·점수·전주 대비는 모두 이번 주 에디션 값이고,
+              후보 옆의 ↗는 해당 브랜드의 GenRank.com 리포트로 이어집니다.
             </p>
-          </div>
-          <div className="how-step">
-            <span className="step-no">02</span>
+          </li>
+          <li>
+            <span className="ed-flow-no">02</span>
             <h3>요구조건과 가중치</h3>
             <p>
-              월 예산, 도입 규모, 필수 기능, 항목별 중요도를 정하고 후보별 견적가·기능 확인 상태·평점을
-              입력합니다. 입력값은 이 브라우저에만 저장됩니다.
+              월 예산, 도입 규모, 필수 기능, 항목별 중요도를 정하고 후보별 견적가·기능 확인 상태·평점을 입력합니다.
+              입력값은 이 브라우저에만 저장됩니다.
             </p>
-          </div>
-          <div className="how-step">
-            <span className="step-no">03</span>
+          </li>
+          <li>
+            <span className="ed-flow-no">03</span>
             <h3>평가표와 RFP</h3>
             <p>
-              가중 종합점수 비교표를 확인하고, 확인이 필요한 기능을 질문으로 바꾼 견적 요청서(RFP)를
-              인쇄·PDF·CSV로 내보냅니다.
+              가중 종합점수 비교표를 확인하고, 확인이 필요한 기능을 질문으로 바꾼 견적 요청서(RFP)를 A4
+              인쇄·PDF·CSV로 내보냅니다. AI 추천 노출 점검 질문은 GenRank.com 등록 질문에서 가져옵니다.
             </p>
-          </div>
-        </div>
+          </li>
+        </ol>
+        <p className="ed-closing">
+          카테고리 인덱스에서 RFP를 열거나,{' '}
+          {studioData[0] ? (
+            <Link href={`/c/${studioData[0].key}`}>
+              {studioData[0].name} 숏리스트 빌더
+            </Link>
+          ) : (
+            <Link href="/#categories">카테고리 인덱스</Link>
+          )}
+          로 바로 시작하세요.
+          {studioData[0]?.question ? (
+            <>
+              {' '}
+              이번 주 그룹웨어 카테고리에 등록된 질문 예:{' '}
+              <a
+                href={genrankQuestionUrl(studioData[0].question.slug)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                “{studioData[0].question.text}” ↗
+              </a>
+            </>
+          ) : null}
+        </p>
       </section>
     </main>
   );

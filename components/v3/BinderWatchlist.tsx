@@ -50,7 +50,8 @@ function parseEntry(key: string, raw: string): SavedEntry | null {
       updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt : '',
       org: typeof buyer.org === 'string' ? buyer.org : '',
       dueDate: typeof buyer.dueDate === 'string' ? buyer.dueDate : '',
-      budgetMonthly: typeof v.budgetMonthly === 'number' && Number.isFinite(v.budgetMonthly) ? v.budgetMonthly : null,
+      budgetMonthly:
+        typeof v.budgetMonthly === 'number' && Number.isFinite(v.budgetMonthly) ? v.budgetMonthly : null,
     };
   } catch {
     return null;
@@ -58,11 +59,11 @@ function parseEntry(key: string, raw: string): SavedEntry | null {
 }
 
 /**
- * Home page revisit panel: reads the browser's saved builder states (localStorage only,
- * nothing sent to the server) and compares each saved shortlist's candidates with the
- * current week's GenRank.com rankings via our cached API proxy.
+ * "내 문서함" — binder-style watchlist of the shortlists saved in this browser's
+ * localStorage (nothing sent to the server). Each saved RFP is compared against the
+ * latest GenRank.com week through our cached API proxy and shows rank movement.
  */
-export function MyShortlistPanel({ currentWeek }: Props) {
+export function BinderWatchlist({ currentWeek }: Props) {
   const [hydrated, setHydrated] = useState(false);
   const [entries, setEntries] = useState<SavedEntry[]>([]);
   const [live, setLive] = useState<Record<string, LiveRankings>>({});
@@ -131,103 +132,93 @@ export function MyShortlistPanel({ currentWeek }: Props) {
   const totalCandidates = entries.reduce((sum, e) => sum + e.selectedIds.length, 0);
 
   return (
-    <div className="panel" aria-labelledby="my-shortlist-title">
-      <div className="panel-head">
-        <div>
-          <h3 id="my-shortlist-title">내 저장 숏리스트 · 최근 RFP</h3>
-          <p className="panel-note">이 브라우저에만 저장된 작업을 그대로 이어서 엽니다 · 서버 전송 없음</p>
-          <p className="panel-note" style={{ marginTop: 4 }}>
-            매주 일요일 GenRank.com 측정이 끝나면 저장한 숏리스트의 후보 순위 변동을 자동 비교합니다.
-            {currentWeek ? ` 지금은 ${currentWeek} 주차 기준입니다.` : ''}
-          </p>
-        </div>
-        {hydrated && entries.length > 0 ? (
-          <span className="tag tag-accent">
-            {entries.length}개 숏리스트 · 후보 {totalCandidates}곳
-          </span>
-        ) : null}
-      </div>
+    <aside className="ed-binder" id="watchlist" aria-labelledby="watchlist-title">
+      <header className="ed-binder-head">
+        <p className="ed-kicker">내 문서함 · WATCHLIST</p>
+        <h3 id="watchlist-title">저장한 숏리스트, 매주 다시 대조합니다</h3>
+        <p className="ed-binder-desc">
+          이 브라우저(localStorage)에만 저장된 RFP 초안입니다. GenRank.com은 매주 일요일 새 주차를 측정하므로,
+          저장한 후보의 순위가 바뀌면 여기서 바로 확인할 수 있습니다.
+          {currentWeek ? ` 지금은 ${currentWeek} 주차 기준입니다.` : ''}
+        </p>
+      </header>
 
       {!hydrated ? (
-        <p className="panel-note">이 브라우저에 저장된 숏리스트를 확인하는 중…</p>
+        <p className="ed-binder-empty">이 브라우저에 저장된 숏리스트를 확인하는 중…</p>
       ) : entries.length === 0 ? (
-        <div className="empty-shortlist">
-          <p>
-            아직 저장한 숏리스트가 없습니다. 카테고리를 열어 후보를 고르면 이 브라우저에 자동으로 저장됩니다.
+        <div className="ed-binder-emptybox">
+          <p className="ed-binder-empty">
+            아직 저장한 RFP 초안이 없습니다. 카테고리에서 후보를 고르면 이 브라우저에 자동으로 저장되고, 다음
+            주차가 나오면 순위 변동을 여기서 대조해 드립니다.
           </p>
-          <p className="panel-note" style={{ marginTop: 8 }}>
-            카테고리를 열어 후보를 고르면 저장한 숏리스트의 후보 순위가 매주 새 주차와 자동으로 비교됩니다.
-          </p>
-          <Link className="btn btn-sm" href="/#categories" style={{ marginTop: 12 }}>
-            카테고리 고르기 ↓
+          <Link className="ed-open" href="/#categories">
+            카테고리 인덱스로 ↓
           </Link>
         </div>
       ) : (
-        <ul className="saved-list">
-          {entries.map((entry) => {
-            const name = CATEGORY_NAMES.get(entry.key) ?? entry.key;
-            const data = live[entry.key];
-            const byId = data ? new Map(data.rows.map((r) => [r.id, r])) : null;
-            const weekMoved =
-              data && entry.weekStart && data.weekStart && entry.weekStart !== data.weekStart;
-            return (
-              <li key={entry.key} className="saved-item">
-                <div className="saved-head">
-                  <Link href={`/c/${entry.key}`} className="saved-name">
-                    {name}
-                  </Link>
-                  <span className="tag">
-                    후보 {entry.selectedIds.length}곳
-                  </span>
-                  <Link href={`/c/${entry.key}`} className="icon-link saved-resume">
-                    이어서 작업 →
-                  </Link>
-                </div>
-                <p className="saved-meta">
-                  마지막 평가 시각 {entry.updatedAt ? formatDateTimeKst(entry.updatedAt) : '—'}
-                  {entry.weekStart ? ` · 저장 주차 ${entry.weekStart}` : ''}
-                  {entry.org ? ` · RFP 초안 ${entry.org}` : ''}
-                  {entry.dueDate ? ` (마감 ${entry.dueDate})` : ''}
-                  {entry.budgetMonthly !== null ? ` · 월 예산 ${formatManwon(entry.budgetMonthly)}` : ''}
-                </p>
-
-                {data ? (
-                  <>
-                    <p className="saved-week">
-                      {weekMoved ? (
-                        <span className="tag tag-warn">
-                          저장 주차 {entry.weekStart} → 최신 {data.weekStart}
+        <>
+          <p className="ed-binder-count num">
+            {entries.length}개 숏리스트 · 후보 {totalCandidates}곳
+          </p>
+          <ul className="ed-binder-list">
+            {entries.map((entry) => {
+              const name = CATEGORY_NAMES.get(entry.key) ?? entry.key;
+              const data = live[entry.key];
+              const byId = data ? new Map(data.rows.map((r) => [r.id, r])) : null;
+              const weekMoved =
+                data && entry.weekStart && data.weekStart && entry.weekStart !== data.weekStart;
+              return (
+                <li key={entry.key} className="ed-binder-item">
+                  <div className="ed-binder-item-top">
+                    <Link href={`/c/${entry.key}`} className="ed-binder-cat">
+                      {name}
+                    </Link>
+                    {data ? (
+                      weekMoved ? (
+                        <span className="ed-badge ed-badge-warn">
+                          저장 {entry.weekStart} → 최신 {data.weekStart}
                         </span>
                       ) : (
-                        <span className="tag tag-accent">최신 주차 {data.weekStart}와 같음</span>
-                      )}{' '}
-                      <span className="faint">전주 {data.previousWeek} 대비 순위 변동</span>
-                    </p>
-                    <ul className="saved-candidates">
+                        <span className="ed-badge">최신 주차 {data.weekStart}</span>
+                      )
+                    ) : (
+                      <span className="ed-badge">후보 {entry.selectedIds.length}곳</span>
+                    )}
+                  </div>
+                  <p className="ed-binder-meta">
+                    후보 {entry.selectedIds.length}곳
+                    {entry.updatedAt ? ` · 마지막 평가 ${formatDateTimeKst(entry.updatedAt)}` : ''}
+                    {entry.org ? ` · RFP 초안 ${entry.org}` : ''}
+                    {entry.dueDate ? ` (마감 ${entry.dueDate})` : ''}
+                    {entry.budgetMonthly !== null ? ` · 월 예산 ${formatManwon(entry.budgetMonthly)}` : ''}
+                  </p>
+
+                  {data ? (
+                    <ul className="ed-binder-cands">
                       {entry.selectedIds.map((id) => {
                         const row = byId?.get(id);
                         if (!row) {
                           return (
-                            <li key={id}>
-                              <span className="muted">이번 주 상위 50곳 밖 후보</span>
+                            <li key={id} className="ed-binder-cand">
+                              <span className="faint">이번 주 상위 50곳 밖 후보</span>
                             </li>
                           );
                         }
                         const delta = rankDelta(row.rank, row.previous_rank);
                         return (
-                          <li key={id}>
-                            <Link href={`/b/${row.id}`} style={{ fontWeight: 600, textDecoration: 'none' }}>
+                          <li key={id} className="ed-binder-cand">
+                            <Link href={`/b/${row.id}`} className="ed-binder-brand">
                               {row.name}
-                            </Link>{' '}
-                            <span className="num">
-                              GenRank {row.rank}위 · {formatScore(row.score)}점
-                            </span>{' '}
-                            <span className={`delta-${delta.direction}`}>{delta.text}</span>{' '}
+                            </Link>
+                            <span className="num ed-binder-rank">
+                              {row.rank}위 · {formatScore(row.score)}점
+                            </span>
+                            <span className={`num delta-${delta.direction}`}>{delta.text}</span>
                             <a
                               href={genrankCategoryUrl(entry.key)}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-source"
+                              className="ed-inline-src"
                             >
                               원문 순위 ↗
                             </a>
@@ -235,23 +226,28 @@ export function MyShortlistPanel({ currentWeek }: Props) {
                         );
                       })}
                     </ul>
-                  </>
-                ) : (
-                  <p className="saved-meta faint">
-                    최신 순위를 불러오는 중… 저장한 후보 {entry.selectedIds.length}곳은 카테고리를 열면 그대로 복원됩니다.
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                  ) : (
+                    <p className="ed-binder-meta faint">
+                      최신 순위를 불러오는 중… 저장한 후보 {entry.selectedIds.length}곳은 카테고리를 열면 그대로
+                      복원됩니다.
+                    </p>
+                  )}
+
+                  <Link href={`/c/${entry.key}`} className="ed-open ed-binder-resume">
+                    이어서 작업 →
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
 
-      <p className="insight-basis">
+      <p className="ed-binder-note">
         저장 내용은 이 브라우저의 <span className="mono">localStorage</span>에만 있고 서버로 보내지 않습니다. 순위
-        비교는 GenRank.com API v2 이번 주 순위 응답(Source: GenRank.com) 기준이며, 저장 주차와 최신 주차가 다르면
-        주차 차이를 함께 표시합니다.
+        비교는 GenRank.com API v2 이번 주 순위 응답(Source: GenRank.com) 기준이며, 저장 주차와 최신 주차가
+        다르면 주차 차이를 함께 표시합니다.
       </p>
-    </div>
+    </aside>
   );
 }

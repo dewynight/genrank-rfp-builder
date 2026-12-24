@@ -331,7 +331,7 @@ export function Builder(props: BuilderProps) {
           </p>
         ) : null}
 
-        {insight ? <CategoryInsightCards insight={insight} /> : null}
+        {insight ? <CategoryInsightCards insight={insight} rows={rows} /> : null}
 
         {notice ? (
           <div className="notice-line" role="status">

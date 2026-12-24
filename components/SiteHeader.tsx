@@ -13,19 +13,17 @@ export function SiteHeader() {
             <span />
             <span />
           </span>
-          <span>RFP Builder</span>
-          <span className="brand-sub">벤더 숏리스트 &amp; 견적 요청서</span>
+          <span className="brand-word">RFP Builder</span>
+          <span className="brand-sub">GenRank.com 기반 벤더 숏리스트 &amp; 견적 요청서</span>
         </Link>
         <nav className="site-nav" aria-label="주요 메뉴">
+          <Link href="/#studio">RFP 스튜디오</Link>
+          <Link href="/#reading" className="nav-optional">
+            이번 주 읽기
+          </Link>
           <Link href="/#categories">카테고리</Link>
-          <Link href="/#sample" className="nav-optional">
-            샘플 RFP
-          </Link>
-          <Link href="/#insights" className="nav-optional">
-            인사이트
-          </Link>
-          <Link href="/#how" className="nav-optional">
-            이용 방법
+          <Link href="/#watchlist" className="nav-optional">
+            내 문서함
           </Link>
           <a href={GENRANK_SITE_URL} target="_blank" rel="noopener noreferrer" className="nav-optional">
             GenRank.com

@@ -1,16 +1,21 @@
+import { TopBarsSvg } from '@/components/v3/TopBarsSvg';
 import { formatInt, formatNumber, formatScore } from '@/lib/format';
 import type { CategoryInsight } from '@/lib/insights';
+import type { RankingRow } from '@/lib/types';
 import { genrankCategoryUrl } from '@/lib/urls';
 
 interface Props {
   insight: CategoryInsight;
+  /** Current week's ranked rows (top 50) — drawn as the inline SVG score strip. */
+  rows?: RankingRow[];
 }
 
 /**
- * Category-level insight cards rendered on /c/[key] straight from the same
- * GenRank.com API v2 response that feeds the builder (server-rendered, no client JS).
+ * Category page "이번 주 데이터 읽기" — an editorial ledger (hairline columns, no card
+ * boxes) plus a slim inline SVG strip of the top-10 score shape. Every figure comes from
+ * the same GenRank.com API v2 response that feeds the builder (server-rendered).
  */
-export function CategoryInsightCards({ insight }: Props) {
+export function CategoryInsightCards({ insight, rows }: Props) {
   const {
     key,
     name,
@@ -38,20 +43,19 @@ export function CategoryInsightCards({ insight }: Props) {
   if (!leader) return null;
 
   return (
-    <section className="section insight-section no-print" aria-labelledby="insight-title">
-      <div className="section-head" style={{ marginBottom: 12 }}>
-        <h2 id="insight-title" style={{ fontSize: 17 }}>
-          이번 주 데이터 인사이트
-        </h2>
-        <span className="sub">
-          {weekStart} 주차 · 방법론 v{methodologyVersion} · 전체 {formatInt(totalBrands)}곳 중 상위 {shownRows}곳
+    <section className="ed-cat-read no-print" aria-labelledby="insight-title">
+      <header className="ed-cat-read-head">
+        <p className="ed-kicker">이번 주 데이터 읽기</p>
+        <span className="ed-cat-read-sub">
+          {weekStart} 주차 · 방법론 v{methodologyVersion} · 전체 {formatInt(totalBrands)}곳 중 상위 {shownRows}곳 ·
+          전주 {previousWeek}
         </span>
-      </div>
+      </header>
 
-      <div className="insight-grid">
-        <div className="insight-card">
-          <div className="insight-label">1위 vs 2~5위 점수 격차</div>
-          <div className="insight-value num">
+      <div className="ed-cat-ledger">
+        <div className="ed-cat-cell">
+          <div className="ed-cat-k">1위 vs 2~5위 격차</div>
+          <div className="ed-cat-v num">
             {gapToSecondPct !== null ? (
               <>
                 {formatNumber(gapToSecondPct, 1)}
@@ -71,9 +75,9 @@ export function CategoryInsightCards({ insight }: Props) {
           </p>
         </div>
 
-        <div className="insight-card">
-          <div className="insight-label">상위 5곳 · 10곳 점수 집중도</div>
-          <div className="insight-value num">
+        <div className="ed-cat-cell">
+          <div className="ed-cat-k">상위 5곳 · 10곳 집중도</div>
+          <div className="ed-cat-v num">
             {top5SharePct !== null ? (
               <>
                 {formatNumber(top5SharePct, 1)}
@@ -86,15 +90,31 @@ export function CategoryInsightCards({ insight }: Props) {
           <p>
             상위 {shownRows}곳 점수 합 {formatNumber(insight.shownSum, 1)}점 중 상위 5곳이{' '}
             {formatNumber(top5SharePct ?? 0, 1)}%, 상위 10곳이 {formatNumber(top10SharePct ?? 0, 1)}%를 차지합니다.
-            {cliff
-              ? ` 10위 ${cliff.upper.name}(${formatScore(cliff.upper.score)})에서 11위 ${cliff.lower.name}(${formatScore(cliff.lower.score)})로 넘어갈 때 점수가 ${formatNumber(cliff.dropPct, 1)}% 떨어집니다.`
-              : ''}
           </p>
         </div>
 
-        <div className="insight-card">
-          <div className="insight-label">이번 주 순위 변동</div>
-          <div className="insight-value num">
+        <div className="ed-cat-cell">
+          <div className="ed-cat-k">10위 → 11위 절벽</div>
+          <div className={`ed-cat-v num${cliff && cliff.dropPct >= 5 ? ' is-cliff' : ''}`}>
+            {cliff ? (
+              <>
+                −{formatNumber(cliff.dropPct, 1)}
+                <small>%</small>
+              </>
+            ) : (
+              '—'
+            )}
+          </div>
+          <p>
+            {cliff
+              ? `10위 ${cliff.upper.name}(${formatScore(cliff.upper.score)})에서 11위 ${cliff.lower.name}(${formatScore(cliff.lower.score)})로 넘어갈 때 점수가 ${formatNumber(cliff.dropPct, 1)}% 떨어집니다.`
+              : '10위·11위 데이터가 없습니다.'}
+          </p>
+        </div>
+
+        <div className="ed-cat-cell">
+          <div className="ed-cat-k">이번 주 순위 변동</div>
+          <div className="ed-cat-v num">
             {upCount + downCount + newCount}
             <small>곳 변동</small>
           </div>
@@ -115,12 +135,27 @@ export function CategoryInsightCards({ insight }: Props) {
         </div>
       </div>
 
+      {rows && rows.length > 0 ? (
+        <div className="ed-cat-strip">
+          <div className="ed-cat-strip-head">
+            <span className="ed-cat-strip-title">상위 10곳 상대 점수 — 1위 {leader.name} = 100</span>
+            <span className="ed-cat-strip-legend" aria-hidden="true">
+              <i style={{ background: '#1c4532' }} />
+              1~5위
+              <i style={{ background: '#c9bb98', marginLeft: 10 }} />
+              6~10위
+            </span>
+          </div>
+          <TopBarsSvg rows={rows} />
+        </div>
+      ) : null}
+
       <p className="insight-basis">
-        계산 기준: GenRank.com API v2 <span className="mono">GET /categories/{key}/rankings?language=ko&amp;limit=50</span>{' '}
-        응답의 <span className="mono">score</span>·<span className="mono">rank</span>·
-        <span className="mono">previous_rank</span> 값 그대로. {weekStart} 주차(방법론 v{methodologyVersion}), 전주{' '}
-        {previousWeek}, 전체 {formatInt(totalBrands)}곳 중 상위 {shownRows}곳 기준이며 점수는 같은 카테고리·같은
-        주차 안에서만 비교합니다. 데이터 출처:{' '}
+        계산 기준: GenRank.com API v2{' '}
+        <span className="mono">GET /categories/{key}/rankings?language=ko&amp;limit=50</span> 응답의{' '}
+        <span className="mono">score</span>·<span className="mono">rank</span>·<span className="mono">previous_rank</span>{' '}
+        값 그대로. {weekStart} 주차(방법론 v{methodologyVersion}), 전주 {previousWeek}, 전체 {formatInt(totalBrands)}곳
+        중 상위 {shownRows}곳 기준이며 점수는 같은 카테고리·같은 주차 안에서만 비교합니다. 데이터 출처:{' '}
         <a href={genrankCategoryUrl(key)} target="_blank" rel="noopener noreferrer">
           {name} GenRank 원문 순위 ↗
         </a>

@@ -18,19 +18,17 @@ GenRank.com 2027 개발 트랙 공모전 출품작 **1안** — GenRank.com API 
    - **CSV**: 평가표 CSV, RFP 체크리스트 CSV (UTF-8 BOM + CRLF, Excel 한글 호환, 쉼표·큰따옴표·줄바꿈 이스케이프, `=`·`+`·`-`·`@`로 시작하는 텍스트 셀의 수식 주입 방어).
 5. **브랜드 실사 프로필 `/b/[id]`** — 4주 순위 추이(방법론 주 버전 변경 구간 표시), 함께 언급된 브랜드, 인용 출처, 등록 질문별 위치, 사이트의 검색·AI 크롤러 허용 상태(`entity.site.reading.crawlers`), 링크 분석, 답변에 인용된 페이지. "이 브랜드로 숏리스트 시작" 링크로 빌더에 바로 추가.
 6. **입력값은 브라우저(localStorage)에만 저장** — 서버로 보내지 않습니다. 주차가 바뀌면 저장된 입력은 유지하고 GenRank 수치만 최신 주차로 갱신합니다.
-7. **공개 홈(`/`)의 라이브 샘플·인사이트·재방문 요소** (모두 SSR, 실제 API v2 응답에서 계산)
-   - **샘플 평가·RFP 미리보기**: `software-productivity-groupware` 상위 5곳 비교표(GenRank 순위·점수·전주 대비 + 예시 가중 평가 결과, "샘플 시뮬레이션 · 자체 가중 평가 (GenRank 공식 순위와 별개)" 표기), 자동 생성 벤더 확인 질문 3개, RFP 요청서 스니펫, `이 구성으로 직접 RFP 만들기 →` CTA.
-   - **데이터 인사이트**: 1위 vs 2~5위 점수 격차(%), 상위 5곳·10곳 점수 집중도(%), 10→11위 점수 하락 폭, 4개 카테고리(그룹웨어·CRM·AI·데이터) 비교. 모든 문장 아래에 주차·방법론·원시 점수 기준과 GenRank 원문 링크 표기.
-   - **주간 변동 추적**: 전주(`previous_rank`) 대비 상위 10위 안 순위 변동(▲/▼/NEW), 변동이 없으면 변동 폭 0위로 정직하게 표시.
-   - **내 저장 숏리스트 · 최근 RFP**: localStorage에 저장된 카테고리·후보 수·마지막 평가 시각·저장 주차를 보여 주고, 최신 주차 순위와의 변동을 자동 비교해 원클릭으로 이어서 작업.
-   - **GenRank.com 원문 링크**: 홈 카테고리 카드(`/ko-kr/c/{key}`), 카테고리 빌더·평가표·RFP 문서의 브랜드명 옆(`/ko-kr/e/{slug}`), 브랜드 프로필 h1 옆과 카테고리 표, 샘플 미리보기의 모든 후보에 원문 링크와 `Source: GenRank.com` 표기.
-   - 빌더 내 **공유 링크 복사**(`/c/{key}?candidates=id1,id2,…` — 선택한 숏리스트 그대로 복원)와 **주차별 변동 배지**(전주 대비 ▲/▼/변동 없음).
+7. **공개 홈(`/`)의 에디토리얼 스플릿 워크벤치** (모두 SSR + 실시간 클라이언트 재계산, 실제 API v2 응답에서 계산)
+   - **RFP 스튜디오 (첫 화면)**: 좌측의 카테고리 탭(그룹웨어·CRM·AI·자동화·데이터·분석) · **월 예산 / 도입 좌석 / 평가 중점(노출↔모멘텀) 슬라이더** · **후보 토글(상위 8곳 중 3~5곳)** 을 움직이면, 우측의 **A4 견적 요청서(RFP) 종이**가 그 자리에서 다시 조판됩니다 — 예시 가중 점수·순위, 좌석당 월 예산 한도, 규모·예산 규칙에 따라 바뀌는 확인 질문, GenRank.com 등록 질문 기반 AI 노출 점검 질문, Source: GenRank.com 표기까지. 모든 후보에 GenRank.com 리포트(`/ko-kr/e/{slug}`) 링크.
+   - **이번 주 데이터 읽기 (인라인 SVG 차트 2종)**: ① 4개 카테고리 상위 11곳의 상대 점수(1위=100) 막대 차트로 **상위 6곳 쏠림과 10→11위 절벽**을 시각화, ② 전주(`previous_rank`) → 이번 주 순위 **덤벨 타임라인**으로 상위 5위·10위 경계를 넘은 브랜드 8곳과 각 브랜드의 GenRank.com 리포트 링크를 표시. 같은 주 데이터라도 평가 중점에 따라 1순위가 바뀌는 실제 사례(노출 70:30 vs 노출 100)를 함께 제시.
+   - **카테고리 인덱스 + 내 문서함**: 12개 큐레이션 카테고리를 카드 격자 대신 헤어라인 인덱스 리스트로(카테고리명 · 1위 브랜드·점수 · 2위와의 격차 · 전체 브랜드 수 · `GenRank 원문 ↗` · `RFP 열기 →`), 옆에는 localStorage에 저장된 숏리스트를 **문서 바인더 줄 리스트**로 표시하고 저장 주차와 최신 주차의 순위 변동을 자동 비교합니다. 전체 카테고리 검색(`/api/genrank/categories` 프록시) 포함.
+   - 빌더 내 **공유 링크 복사**(`/c/{key}?candidates=id1,id2,…` — 선택한 숏리스트 그대로 복원)와 **주차별 변동 배지**(전주 대비 ▲/▼/변동 없음), `/c/[key]` 상단의 **이번 주 데이터 읽기** 밴드(1위 격차·집중도·10→11위 절벽·주간 변동 + 상위 10곳 SVG 스트립).
 
 ## 화면 경로
 
 | 경로 | 설명 |
 |---|---|
-| `/` | 카테고리 검색 + SSR 샘플 평가·RFP 미리보기 + 데이터 인사이트 + 주간 변동 추적 + 내 저장 숏리스트 + 바로 시작하기(큐레이션 12개 카테고리, 각 카드에 GenRank 원문 순위 링크) + 최신 완료 주차 표시 |
+| `/` | 에디토리얼 스플릿 워크벤치 — RFP 스튜디오(실시간 A4 미리보기) + 이번 주 데이터 읽기(SVG 차트 2종) + 카테고리 인덱스(12개, 1위·격차) + 내 문서함 워치리스트 + 전체 카테고리 검색 |
 | `/c/[key]` | 카테고리별 SSR 숏리스트 & RFP 빌더 (개별 title·description·canonical·og:image, JSON-LD ItemList) |
 | `/b/[id]` | 브랜드 실사 프로필 SSR (개별 title·description·canonical·og:image, JSON-LD ProfilePage) |
 | `/api/genrank/categories` | Route Handler — `GET /categories` 프록시 |
@@ -105,10 +103,10 @@ GenRank.com 오류 본문 `{ error, code }`를 그대로 매핑합니다.
 
 ## 심사 기준 대응 요약
 
-- **독창성·데이터의 새 쓰임**: GenRank.com 점수·전주 대비·등록 질문을 구매 평가와 RFP 체크리스트로 변환. 가중치·예산·기능 확인이 실제 견적 요청 문서로 이어지는 실무 워크플로. 홈의 인사이트 카드(1위 격차·집중도·카테고리 비교)와 주간 변동 추적도 같은 API 응답에서 계산해 근거·기준과 함께 노출합니다.
-- **GenRank.com 연결**: 홈 카테고리 카드·샘플 후보·평가표·RFP 문서·브랜드 프로필 h1 옆까지 각각 `/ko-kr/c/{key}`, `/ko-kr/e/{slug}` 원문 링크를 두고 모든 화면에 `Source: GenRank.com`을 표기합니다.
-- **사용자와 문제(재방문)**: 매주 일요일 갱신되는 순위 변동을 홈에서 추적하고, localStorage에 저장한 숏리스트·최근 RFP를 최신 주차와 자동 비교해 이어서 작업할 수 있게 합니다.
-- **디자인**: 따뜻한 오프화이트 `#F6F5F1` · 딥 차콜 `#1C1D1F` · 얇은 보더 `#DCDAD2` · 단일 딥 그린 `#1E4D3B`. 그라데이션·이모지·글래스모피즘·색 띠 카드·빈말 카피 없음. A4 인쇄용 문서 레이아웃과 640/820/1020px 반응형.
+- **독창성·데이터의 새 쓰임**: GenRank.com 점수·전주 대비·등록 질문을 구매 평가와 RFP 체크리스트로 변환. 첫 화면의 **스플릿 페인 RFP 스튜디오**(예산·좌석·평가 중점 슬라이더 → 우측 A4 견적 요청서 실시간 재조판)와 **인라인 SVG 차트 2종**(상위 6곳 쏠림·10→11위 절벽, 주간 변동 덤벨 타임라인)으로 순위표·카드 격자 대시보드를 탈피했습니다. 모든 숫자는 같은 API 응답에서 계산해 근거·기준·원문 링크와 함께 노출합니다.
+- **GenRank.com 연결**: 홈 후보·평가표·RFP 종이·브랜드 프로필 h1 옆까지 각각 `/ko-kr/c/{key}`, `/ko-kr/e/{slug}`, `/ko-kr/q/{slug}` 원문 링크를 두고 모든 화면에 `Source: GenRank.com`을 표기합니다(홈 SSR HTML에 GenRank.com 링크 100여 개).
+- **사용자와 문제(재방문)**: 매주 일요일 갱신되는 순위 변동을 경계(5위·10위) 기준으로 추적하고, localStorage에 저장한 숏리스트·최근 RFP를 최신 주차와 자동 비교해 이어서 작업할 수 있게 합니다.
+- **디자인**: 따뜻한 종이색 `#F8F6F1` · 먹색 `#1B1B18` · 단일 딥 그린 `#1C4532`, 세리프 제목·얇은 1px 헤어라인·넓은 여백의 에디토리얼 레이아웃(카드 격자·그림자 남발 없음). A4 인쇄용 문서 레이아웃과 390px 모바일 반응형(오버플로 0).
 - **SEO/SSR**: 모든 데이터 화면 서버 렌더링, 카테고리·브랜드별 메타데이터·canonical·동적 OG·JSON-LD·사이트맵·robots.
 - **가짜 데이터 금지**: API가 실패하거나 키가 없으면 숫자를 만들지 않고 상태 화면을 보여 줍니다.
 - **라이선스 준수**: 모든 화면·문서·CSV에 `Source: GenRank.com` 표기. 가중 종합점수는 "구매 담당자 입력 기준의 자체 평가이며 GenRank.com 순위가 아님"을 명시하고, GenRank.com 보증을 암시하지 않습니다.
@@ -129,11 +127,14 @@ genrank-rfp-builder/
 │  ├─ sitemap.ts, robots.ts, not-found.tsx, error.tsx, icon.svg
 ├─ components/
 │  ├─ SiteHeader.tsx, SiteFooter.tsx, ApiKeyMissing.tsx, ErrorScreen.tsx, JsonLd.tsx
-│  ├─ SamplePreviewSection.tsx # 홈 SSR 샘플 평가표·벤더 질문·RFP 스니펫
-│  ├─ HomeInsightsSection.tsx  # 홈 4개 카테고리 비교 인사이트
-│  ├─ WeeklyMoversPanel.tsx    # 홈 주간 변동 추적
-│  ├─ MyShortlistPanel.tsx     # 홈 localStorage 저장 숏리스트·최근 RFP (client)
-│  ├─ CategoryInsightCards.tsx # /c/[key] 카테고리 인사이트 카드
+│  ├─ CategoryInsightCards.tsx # /c/[key] 이번 주 데이터 읽기 밴드(헤어라인 원장 + SVG 스트립)
+│  ├─ v3/
+│  │  ├─ RfpStudio.tsx         # (client) 스플릿 페인 RFP 스튜디오 — 슬라이더·후보 토글 → A4 종이 재조판
+│  │  ├─ CliffBarsSvg.tsx      # 인라인 SVG ① 상위 11곳 상대 점수·10→11위 절벽
+│  │  ├─ WeeklyDiffSvg.tsx     # 인라인 SVG ② 주간 순위 변동 덤벨 타임라인
+│  │  ├─ TopBarsSvg.tsx        # /c/[key] 상위 10곳 SVG 스트립
+│  │  ├─ CategoryIndex.tsx     # 에디토리얼 카테고리 인덱스 리스트
+│  │  └─ BinderWatchlist.tsx   # (client) localStorage 숏리스트 문서 바인더 워치리스트
 │  └─ builder/
 │     ├─ Builder.tsx           # 상태·탭·localStorage·CSV 다운로드
 │     ├─ ShortlistPanel.tsx    # 후보 선택
@@ -147,7 +148,9 @@ genrank-rfp-builder/
 │  ├─ entityId.ts, parse.ts    # 브랜드 ID 검증, 숫자 입력 파싱
 │  ├─ presets.ts               # 큐레이션 카테고리·요구사항 템플릿·기본 가중치
 │  ├─ scoring.ts               # 가중 점수 계산 (순수 함수)
-│  ├─ insights.ts              # 실데이터 인사이트·샘플 가중 평가 계산 (순수 함수)
+│  ├─ insights.ts              # 카테고리 인사이트 계산 (순수 함수)
+│  ├─ studio.ts                # 스튜디오 가중 점수·좌석당 예산·규모/예산 질문 규칙 (순수 함수)
+│  ├─ reading.ts               # SVG 차트 데이터(절벽·주간 변동·경계 통과) 계산 (순수 함수)
 │  ├─ csv.ts, format.ts
 ├─ assets/fonts/NotoSansKR-Subset.ttf  # OG 이미지용 폰트 서브셋
 ├─ .env.example, .gitignore, next.config.ts, tsconfig.json, package.json
