@@ -4,6 +4,11 @@ import { useState } from 'react';
 
 import { formatManwon } from '@/lib/format';
 import {
+  MAX_BUDGET_MANWON,
+  MAX_SEATS,
+  parseNonNegativeNumber,
+} from '@/lib/parse';
+import {
   DEFAULT_WEIGHTS,
   DEPLOYMENT_OPTIONS,
   DIMENSIONS,
@@ -20,16 +25,8 @@ interface Props {
   onNext: () => void;
 }
 
-function parseOptionalNumber(raw: string): number | null {
-  const cleaned = raw.replace(/[^\d.]/g, '');
-  if (cleaned === '') return null;
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
-}
-
-function parseIntOrNull(raw: string): number | null {
-  const n = parseOptionalNumber(raw);
-  return n === null ? null : Math.max(0, Math.round(n));
+function parseOptionalInt(raw: string, max: number): number | null {
+  return parseNonNegativeNumber(raw, { integer: true, max });
 }
 
 export function RequirementsPanel({ state, normalizedWeights, onUpdate, onResetWeights, onNext }: Props) {
@@ -132,15 +129,18 @@ export function RequirementsPanel({ state, normalizedWeights, onUpdate, onResetW
                   placeholder="예: 100"
                   value={state.budgetMonthly ?? ''}
                   onChange={(e) =>
-                    onUpdate((prev) => ({ ...prev, budgetMonthly: parseIntOrNull(e.target.value) }))
+                    onUpdate((prev) => ({
+                      ...prev,
+                      budgetMonthly: parseOptionalInt(e.target.value, MAX_BUDGET_MANWON),
+                    }))
                   }
                 />
                 <span className="unit">만원 / 월</span>
               </div>
               <span className="hint">
-                {state.budgetMonthly
+                {state.budgetMonthly !== null
                   ? `연간 ${formatManwon(state.budgetMonthly * 12)} 기준으로 견적가와 비교합니다.`
-                  : '연간 견적가를 12개월로 나눠 비교합니다.'}
+                  : '연간 견적가를 12개월로 나눠 비교합니다. 음수는 입력할 수 없습니다.'}
               </span>
             </div>
             <div className="field">
@@ -156,7 +156,7 @@ export function RequirementsPanel({ state, normalizedWeights, onUpdate, onResetW
                   placeholder="예: 25"
                   value={state.seats ?? ''}
                   onChange={(e) =>
-                    onUpdate((prev) => ({ ...prev, seats: parseIntOrNull(e.target.value) }))
+                    onUpdate((prev) => ({ ...prev, seats: parseOptionalInt(e.target.value, MAX_SEATS) }))
                   }
                 />
                 <span className="unit">명 · 좌석</span>

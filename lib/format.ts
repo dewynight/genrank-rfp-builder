@@ -1,11 +1,23 @@
 const numberFormatter = new Intl.NumberFormat('en-US');
 
-/** 1234567.8 -> "1,234,567.8" (locale-independent so SSR and client match). */
+const fixedFormatters = new Map<number, Intl.NumberFormat>();
+
+function fixedFormatter(digits: number): Intl.NumberFormat {
+  let formatter = fixedFormatters.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    fixedFormatters.set(digits, formatter);
+  }
+  return formatter;
+}
+
+/** 1234567.8 -> "1,234,567.8" (locale-independent so SSR and client match; safe for very large values). */
 export function formatNumber(value: number, digits = 1): string {
-  const fixed = value.toFixed(digits);
-  const [intPart, frac] = fixed.split('.');
-  const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return frac ? `${withCommas}.${frac}` : withCommas;
+  if (!Number.isFinite(value)) return '—';
+  return fixedFormatter(digits).format(value);
 }
 
 export function formatInt(value: number): string {

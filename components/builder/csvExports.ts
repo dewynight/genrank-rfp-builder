@@ -1,5 +1,10 @@
 import { buildCsv, type CsvCell } from '@/lib/csv';
-import { FEATURE_STATE_LABEL, type BuilderState, type CandidateEvaluation } from '@/lib/scoring';
+import {
+  FEATURE_STATE_LABEL,
+  sortEvaluations,
+  type BuilderState,
+  type CandidateEvaluation,
+} from '@/lib/scoring';
 import { COMMON_RFP_REQUESTS, DEPLOYMENT_OPTIONS, DIMENSIONS, type DimensionId } from '@/lib/presets';
 import { genrankEntityUrl } from '@/lib/urls';
 import { rankDelta, todayIsoDateKst } from '@/lib/format';
@@ -19,14 +24,7 @@ function deploymentLabel(value: BuilderState['deployment']): string {
 }
 
 function orderedEvaluations(evaluations: CandidateEvaluation[]): CandidateEvaluation[] {
-  return evaluations.slice().sort((a, b) => {
-    const at = a.total;
-    const bt = b.total;
-    if (at === null && bt === null) return a.row.rank - b.row.rank;
-    if (at === null) return 1;
-    if (bt === null) return -1;
-    return bt - at;
-  });
+  return sortEvaluations(evaluations);
 }
 
 export function buildEvaluationCsv(ctx: CsvContext): string {
@@ -70,7 +68,7 @@ export function buildEvaluationCsv(ctx: CsvContext): string {
     '지원·안정성(1~5)',
     '가중 종합점수(100)',
     '산정 상태',
-    '잠정 점수(미완료 시)',
+    '부분 산정 점수',
     '종합 순위',
     '반영 가중치(%)',
     '미입력 항목',
@@ -97,7 +95,7 @@ export function buildEvaluationCsv(ctx: CsvContext): string {
       input?.ease ?? '',
       input?.support ?? '',
       ev.total ?? '',
-      ev.total !== null ? '완료' : ev.provisionalTotal !== null ? '미완료' : '입력 없음',
+      ev.total !== null ? '완료' : ev.provisionalTotal !== null ? '부분 산정' : '입력 없음',
       ev.provisionalTotal ?? '',
       ev.rankByTotal ?? '',
       ev.appliedWeightPercent,

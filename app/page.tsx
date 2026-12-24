@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { ApiKeyMissing } from '@/components/ApiKeyMissing';
@@ -9,6 +10,10 @@ import type { SerializedGenRankError } from '@/lib/error-types';
 import { HomeSearch } from './HomeSearch';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  alternates: { canonical: '/' },
+};
 
 interface EditionInfo {
   week_start: string;

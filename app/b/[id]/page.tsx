@@ -5,8 +5,10 @@ import { notFound } from 'next/navigation';
 import { ApiKeyMissing } from '@/components/ApiKeyMissing';
 import { ErrorScreen } from '@/components/ErrorScreen';
 import { JsonLd } from '@/components/JsonLd';
+import { checkEntityIdParam } from '@/lib/entityId';
 import { GenRankError, getEntityOverview, serializeError } from '@/lib/genrank';
 import { buildOgUrl } from '@/lib/og';
+import { siteOrigin } from '@/lib/site';
 import {
   formatDateTimeKst,
   formatInt,
@@ -23,15 +25,9 @@ interface PageProps {
   params: Promise<{ id: string }>;
 }
 
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
+function externalUrl(value: string): string {
+  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
 }
-
-const ENTITY_ID_RE = /^[A-Za-z0-9._~%-]{1,128}$/;
 
 function bestCategory(overview: EntityOverviewResponse) {
   if (overview.categories.length === 0) return null;
@@ -52,7 +48,14 @@ function latestWeek(overview: EntityOverviewResponse): string | null {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const raw = await params;
-  const id = safeDecode(raw.id);
+  const checked = checkEntityIdParam(raw.id);
+  if (!checked.ok) {
+    return {
+      title: '브랜드 실사 프로필',
+      description: 'GenRank.com AI 추천 순위와 4주 추이, 인용 출처, 사이트 크롤러 정책을 확인합니다.',
+    };
+  }
+  const id = checked.id;
   try {
     const { data } = await getEntityOverview(id, { language: 'ko' });
     const entity = data.entity;
@@ -103,8 +106,10 @@ function crawlerStateLabel(state: string): string {
 
 export default async function BrandPage({ params }: PageProps) {
   const raw = await params;
-  const id = safeDecode(raw.id);
-  if (!ENTITY_ID_RE.test(raw.id) && !id) notFound();
+  // Reject anything that is not a UUID/slug (traversal, markup, control chars, overlong ids) with 404.
+  const checked = checkEntityIdParam(raw.id);
+  if (!checked.ok) notFound();
+  const id = checked.id;
 
   try {
     const { data } = await getEntityOverview(id, { language: 'ko' });
@@ -136,21 +141,27 @@ export default async function BrandPage({ params }: PageProps) {
     const shownAliases = entity.aliases.slice(0, 8);
     const hiddenAliasCount = entity.aliases.length - shownAliases.length;
 
+    const origin = siteOrigin();
+    const genrankHref = genrankEntityUrl(entity.slug || entity.id);
+    const websiteHref = entity.website ? externalUrl(entity.website) : null;
+    const sameAs = [genrankHref, websiteHref].filter((value): value is string => Boolean(value));
     const jsonLd = {
       '@context': 'https://schema.org',
       '@type': 'ProfilePage',
       name: `${entity.name} — GenRank.com 실사 프로필`,
-      url: genrankEntityUrl(entity.slug || entity.id),
+      url: `${origin}/b/${entity.id}`,
       mainEntity: {
         '@type': 'Thing',
         name: entity.name,
         description: entity.description ?? undefined,
-        sameAs: entity.website ? `https://${entity.website}` : undefined,
+        url: websiteHref ?? undefined,
+        sameAs: sameAs.length > 0 ? sameAs : undefined,
       },
       isBasedOn: {
         '@type': 'Dataset',
         name: 'GenRank.com 한국 인덱스',
         creator: { '@type': 'Organization', name: 'GenRank.com' },
+        url: genrankHref,
       },
     };
 
@@ -191,7 +202,7 @@ export default async function BrandPage({ params }: PageProps) {
               {entity.website ? (
                 <span>
                   웹사이트{' '}
-                  <a href={`https://${entity.website}`} target="_blank" rel="noopener noreferrer">
+                  <a href={externalUrl(entity.website)} target="_blank" rel="noopener noreferrer">
                     {entity.website}
                   </a>
                 </span>
@@ -474,7 +485,7 @@ export default async function BrandPage({ params }: PageProps) {
                   <span>
                     사이트{' '}
                     <a
-                      href={`https://${site.host}`}
+                      href={externalUrl(site.host)}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{ fontWeight: 600 }}
@@ -649,7 +660,12 @@ export default async function BrandPage({ params }: PageProps) {
     );
   } catch (error) {
     if (error instanceof GenRankError) {
-      if (error.code === 'NOT_FOUND' || error.code === 'GONE' || error.code === 'WEEK_NOT_MEASURED') {
+      if (
+        error.code === 'NOT_FOUND' ||
+        error.code === 'GONE' ||
+        error.code === 'WEEK_NOT_MEASURED' ||
+        error.code === 'VALIDATION_ERROR'
+      ) {
         notFound();
       }
       if (error.code === 'API_KEY_MISSING') {

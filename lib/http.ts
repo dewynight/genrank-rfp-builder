@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 
+import { checkEntityIdParam, entityIdErrorMessage } from './entityId';
 import {
   GenRankError,
   isLanguage,
@@ -61,7 +62,6 @@ export function parseIntegerParam(
 
 const CATEGORY_KEY_RE = /^[a-z0-9][a-z0-9-]{1,80}$/;
 const WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
-const ENTITY_ID_RE = /^[A-Za-z0-9._~%-]{1,128}$/;
 
 export function parseCategoryKeyParam(value: string | null): string {
   if (!value) throw validationError('key(카테고리 키) 파라미터가 필요합니다.');
@@ -80,21 +80,9 @@ export function parseWeekParam(value: string | null): string | undefined {
  * both are accepted here and percent-encoded exactly once when the upstream URL is built.
  */
 export function parseEntityIdParam(value: string | null): string {
-  if (!value) throw validationError('id(브랜드 ID 또는 슬러그) 파라미터가 필요합니다.');
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(value);
-  } catch {
-    throw validationError('id 인코딩이 올바르지 않습니다.');
-  }
-  if (decoded.length < 1 || decoded.length > 128) throw validationError('id 길이가 올바르지 않습니다.');
-  if (/[\\/\0-\x1f]/.test(decoded) || decoded.includes('..')) {
-    throw validationError('id에 사용할 수 없는 문자가 있습니다.');
-  }
-  if (!ENTITY_ID_RE.test(value) && !/^[\p{L}\p{N} ._~%-]+$/u.test(decoded)) {
-    throw validationError('id 형식이 올바르지 않습니다.');
-  }
-  return decoded;
+  const checked = checkEntityIdParam(value);
+  if (!checked.ok) throw validationError(entityIdErrorMessage(checked.reason));
+  return checked.id;
 }
 
 export function parseQueryParam(value: string | null): string | undefined {

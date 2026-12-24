@@ -11,6 +11,7 @@ import {
 import {
   FEATURE_STATE_LABEL,
   emptyCandidateState,
+  sortEvaluations,
   type BuilderState,
   type CandidateEvaluation,
   type FeatureState,
@@ -26,6 +27,8 @@ interface Props {
   weekStart: string;
   methodologyVersion: string;
   totalBrands: number;
+  /** Number of ranked rows the shortlist could pick from (top 50). */
+  rankedCount: number;
   state: BuilderState;
   evaluations: CandidateEvaluation[];
   normalizedWeights: Record<DimensionId, number>;
@@ -42,6 +45,7 @@ export function DocumentView({
   weekStart,
   methodologyVersion,
   totalBrands,
+  rankedCount,
   state,
   evaluations,
   normalizedWeights,
@@ -51,12 +55,7 @@ export function DocumentView({
   onExportChecklistCsv,
 }: Props) {
   const includedRequirements = state.requirements.filter((r) => r.included);
-  const ordered = evaluations.slice().sort((a, b) => {
-    if (a.total === null && b.total === null) return a.row.rank - b.row.rank;
-    if (a.total === null) return 1;
-    if (b.total === null) return -1;
-    return b.total - a.total;
-  });
+  const ordered = sortEvaluations(evaluations);
   const deploymentLabel = DEPLOYMENT_OPTIONS.find((o) => o.value === state.deployment)?.label ?? '미정';
   const today = todayIsoDateKst();
 
@@ -138,11 +137,15 @@ export function DocumentView({
               <dd>{state.budgetMonthly !== null ? formatManwon(state.budgetMonthly) : '미입력'}</dd>
             </div>
           </dl>
-          <p style={{ marginTop: 10 }}>
-            아래 {evaluations.length}곳을 대상으로 견적과 도입 계획을 요청드립니다. 후보는 GenRank.com 한국 인덱스{' '}
-            {weekStart} 주차의 AI 추천 순위 상위 {totalBrands > 0 ? '권' : ''}에서 선정했습니다. 평가는 아래 배점표에
-            따라 진행하며, 모든 후보에게 같은 기준을 적용합니다.
-          </p>
+          {evaluations.length === 0 ? (
+            <p className="muted">비교할 후보가 선택되지 않았습니다. 후보 선택 단계에서 3~5곳을 선택해 주세요.</p>
+          ) : (
+            <p style={{ marginTop: 10 }}>
+              아래 {evaluations.length}곳을 대상으로 견적과 도입 계획을 요청드립니다. 후보는 GenRank.com 한국 인덱스{' '}
+              {weekStart} 주차의 AI 추천 순위 상위 {rankedCount.toLocaleString('en-US')}곳에서 선정했습니다. 평가는 아래
+              배점표에 따라 진행하며, 모든 후보에게 같은 기준을 적용합니다.
+            </p>
+          )}
         </section>
 
         <section className="paper-section">
@@ -176,7 +179,7 @@ export function DocumentView({
                     </td>
                     <td>
                       가중치가 있는 모든 항목에 값이 들어간 후보만 종합 순위를 매기고, 일부만 입력된 후보는
-                      &lsquo;잠정&rsquo; 점수로만 표시
+                      &lsquo;부분 산정&rsquo; 점수로만 표시
                     </td>
                   </tr>
                 </tbody>
@@ -220,7 +223,7 @@ export function DocumentView({
                           {ev.total !== null
                             ? `${formatNumber(ev.total, 1)} / 100`
                             : ev.provisionalTotal !== null
-                              ? `잠정 ${formatNumber(ev.provisionalTotal, 1)} (미완료)`
+                              ? `부분 산정 ${formatNumber(ev.provisionalTotal, 1)} (${ev.appliedWeightPercent}%)`
                               : '미산정'}
                         </td>
                         <td className="num">{ev.rankByTotal !== null ? `${ev.rankByTotal}위` : '—'}</td>

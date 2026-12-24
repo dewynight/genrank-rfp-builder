@@ -2024,6 +2024,15 @@ input[type="range"] {
 
   .paper-section {
     break-inside: auto;
+    margin-top: 18px;
+  }
+
+  .paper-section > h3 {
+    break-after: avoid;
+  }
+
+  thead {
+    display: table-header-group;
   }
 
   .paper-table,
@@ -2035,6 +2044,11 @@ input[type="range"] {
   .cand-block,
   .paper-table tr {
     break-inside: avoid;
+  }
+
+  .paper-foot {
+    break-inside: avoid;
+    margin-top: 18px;
   }
 
   a {

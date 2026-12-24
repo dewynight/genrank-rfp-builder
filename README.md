@@ -15,7 +15,7 @@ GenRank.com 2027 개발 트랙 공모전 출품작 **1안** — GenRank.com API 
 3. **비교 평가표** — 후보별 예상 연간 비용, 기능별 확인 상태(확인됨/확인 필요/불가), 1~5점 평점, 메모를 입력하면 가중 종합점수가 즉시 계산됩니다. 가중치가 있는 모든 항목에 값이 들어간 후보만 종합 순위에 오릅니다(일부만 입력된 후보는 '부분 산정'으로 표시).
 4. **RFP 문서** — 구매 개요, 평가 배점표, 후보 비교표, 필수 기능 체크리스트, 후보별 확인 요청 사항(미확인·불가 항목이 질문으로 자동 변환), 공통 제출 요청 항목, GenRank.com 등록 질문 기반 AI 노출 점검 질문.
    - **인쇄/PDF**: 브라우저 인쇄(`@page A4`, `@media print` 전용 레이아웃) → 'PDF로 저장'.
-   - **CSV**: 평가표 CSV, RFP 체크리스트 CSV (UTF-8 BOM + CRLF, Excel 한글 호환).
+   - **CSV**: 평가표 CSV, RFP 체크리스트 CSV (UTF-8 BOM + CRLF, Excel 한글 호환, 쉼표·큰따옴표·줄바꿈 이스케이프, `=`·`+`·`-`·`@`로 시작하는 텍스트 셀의 수식 주입 방어).
 5. **브랜드 실사 프로필 `/b/[id]`** — 4주 순위 추이(방법론 주 버전 변경 구간 표시), 함께 언급된 브랜드, 인용 출처, 등록 질문별 위치, 사이트의 검색·AI 크롤러 허용 상태(`entity.site.reading.crawlers`), 링크 분석, 답변에 인용된 페이지. "이 브랜드로 숏리스트 시작" 링크로 빌더에 바로 추가.
 6. **입력값은 브라우저(localStorage)에만 저장** — 서버로 보내지 않습니다. 주차가 바뀌면 저장된 입력은 유지하고 GenRank 수치만 최신 주차로 갱신합니다.
 
@@ -30,7 +30,7 @@ GenRank.com 2027 개발 트랙 공모전 출품작 **1안** — GenRank.com API 
 | `/api/genrank/rankings` | Route Handler — `GET /categories/{key}/rankings` 프록시 |
 | `/api/genrank/entity` | Route Handler — `GET /entities/{id}/overview` 프록시 |
 | `/api/og` | 동적 Open Graph 이미지(1200×630, Noto Sans KR 서브셋, 1일 캐시) |
-| `/sitemap.xml`, `/robots.txt` | SEO |
+| `/sitemap.xml`, `/robots.txt` | SEO (`/sitemap.xml`은 큐레이티드 12개 카테고리와 각 카테고리 상위 브랜드 프로필 포함) |
 
 ## 로컬 실행
 
@@ -130,6 +130,7 @@ genrank-rfp-builder/
 ├─ lib/
 │  ├─ genrank.ts               # 서버 전용 API 클라이언트 (server-only)
 │  ├─ types.ts, error-types.ts, http.ts, urls.ts, og.ts, site.ts
+│  ├─ entityId.ts, parse.ts    # 브랜드 ID 검증, 숫자 입력 파싱
 │  ├─ presets.ts               # 큐레이션 카테고리·요구사항 템플릿·기본 가중치
 │  ├─ scoring.ts               # 가중 점수 계산 (순수 함수)
 │  ├─ csv.ts, format.ts

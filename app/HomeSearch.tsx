@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import type { SerializedGenRankError } from '@/lib/error-types';
 import type { Category, CategoriesResponse } from '@/lib/types';
@@ -13,24 +13,43 @@ export function HomeSearch() {
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<SerializedGenRankError | null>(null);
   const [message, setMessage] = useState('');
+  const requestSeq = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => inFlight.current?.abort();
+  }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const q = query.trim();
     if (q.length < 2) {
+      inFlight.current?.abort();
+      requestSeq.current += 1;
       setMessage('카테고리 이름이나 키를 2자 이상 입력해 주세요.');
       setStatus('idle');
       return;
     }
+    // Only the newest request may update the screen: an older, slower response must never
+    // overwrite the results of a later search.
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
+
     setMessage('');
     setStatus('loading');
     setError(null);
     try {
       const res = await fetch(`/api/genrank/categories?language=ko&q=${encodeURIComponent(q)}&limit=20`, {
         headers: { Accept: 'application/json' },
+        signal: controller.signal,
       });
+      if (seq !== requestSeq.current) return;
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as SerializedGenRankError | null;
+        if (seq !== requestSeq.current) return;
         setError(
           body ?? {
             code: 'UPSTREAM_ERROR',
@@ -42,10 +61,12 @@ export function HomeSearch() {
         return;
       }
       const data = (await res.json()) as CategoriesResponse;
+      if (seq !== requestSeq.current) return;
       setResults(data.categories ?? []);
       setTotal(data.total ?? data.categories?.length ?? 0);
       setStatus('done');
     } catch {
+      if (controller.signal.aborted || seq !== requestSeq.current) return;
       setError({
         code: 'NETWORK_ERROR',
         status: 503,

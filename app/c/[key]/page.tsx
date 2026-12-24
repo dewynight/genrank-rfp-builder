@@ -14,6 +14,7 @@ import {
 } from '@/lib/genrank';
 import { buildOgUrl } from '@/lib/og';
 import { findCuratedCategory, getRequirementSeeds } from '@/lib/presets';
+import { siteOrigin } from '@/lib/site';
 import { genrankCategoryUrl, genrankEntityUrl } from '@/lib/urls';
 
 export const dynamic = 'force-dynamic';
@@ -119,12 +120,13 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
     const questions = questionsRes?.data.questions ?? [];
     const seedRequirements = getRequirementSeeds(key);
 
+    const origin = siteOrigin();
     const jsonLd = {
       '@context': 'https://schema.org',
       '@type': 'ItemList',
       name: `${name} — GenRank.com ${data.week_start} 주차 AI 추천 순위`,
       description: `GenRank.com 한국 인덱스 ${data.week_start} 주차 ${name} 카테고리 순위 상위 ${data.rankings.length}곳`,
-      url: genrankCategoryUrl(key),
+      url: `${origin}/c/${key}`,
       isBasedOn: {
         '@type': 'Dataset',
         name: 'GenRank.com 한국 인덱스',
@@ -135,7 +137,8 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
         '@type': 'ListItem',
         position: row.rank,
         name: row.name,
-        url: genrankEntityUrl(row.slug),
+        url: `${origin}/b/${row.id}`,
+        sameAs: genrankEntityUrl(row.slug),
       })),
     };
 

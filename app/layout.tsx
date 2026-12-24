@@ -19,6 +19,7 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'ko_KR',
     siteName: 'RFP Builder',
+    url: '/',
     title: 'RFP Builder — 벤더 숏리스트 & RFP 생성기',
     description:
       '요구조건을 고르면 벤더 숏리스트·가중 평가표·견적 요청서 체크리스트가 바로 나옵니다. 데이터 출처: GenRank.com',

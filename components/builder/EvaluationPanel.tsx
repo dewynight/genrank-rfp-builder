@@ -7,6 +7,7 @@ import {
   FEATURE_STATE_LABEL,
   emptyCandidateState,
   setFeatureState,
+  sortEvaluations,
   type BuilderState,
   type CandidateEvaluation,
   type CandidateState,
@@ -14,6 +15,7 @@ import {
 } from '@/lib/scoring';
 import { DIMENSIONS } from '@/lib/presets';
 import { formatManwon, formatNumber, formatScore, rankDelta } from '@/lib/format';
+import { MAX_QUOTE_MANWON, parseNonNegativeNumber } from '@/lib/parse';
 import { genrankEntityUrl } from '@/lib/urls';
 
 interface Props {
@@ -28,10 +30,7 @@ interface Props {
 }
 
 function parseOptionalInt(raw: string): number | null {
-  const cleaned = raw.replace(/[^\d]/g, '');
-  if (cleaned === '') return null;
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
+  return parseNonNegativeNumber(raw, { integer: true, max: MAX_QUOTE_MANWON });
 }
 
 function RatingControl({
@@ -89,18 +88,30 @@ export function EvaluationPanel({
     );
   }
 
-  const ordered = evaluations.slice().sort((a, b) => {
-    if (a.total === null && b.total === null) return a.row.rank - b.row.rank;
-    if (a.total === null) return 1;
-    if (b.total === null) return -1;
-    return b.total - a.total;
-  });
+  const ordered = sortEvaluations(evaluations);
 
   const gridStyle = { '--cols': evaluations.length } as CSSProperties;
   const completeCount = evaluations.filter((e) => e.total !== null).length;
+  const weightTotal = DIMENSIONS.reduce(
+    (sum, d) => sum + Math.max(0, state.weights[d.id] ?? 0),
+    0,
+  );
+  const fitWeight = Math.max(0, state.weights.fit ?? 0);
 
   return (
     <div className="builder-stack">
+      {weightTotal <= 0 ? (
+        <p className="warn-line no-print" role="status" style={{ marginTop: 0 }}>
+          모든 평가 가중치가 0입니다. &lsquo;요구조건·가중치&rsquo; 단계에서 하나 이상 0보다 크게 설정해야 종합점수가
+          계산됩니다.
+        </p>
+      ) : null}
+      {includedRequirements.length === 0 && fitWeight > 0 ? (
+        <p className="warn-line no-print" role="status" style={{ marginTop: 0 }}>
+          포함된 필수 항목이 없어 &lsquo;필수 기능 충족도&rsquo;를 산정할 수 없습니다. 항목을 추가하거나 가중치를 0으로
+          두세요.
+        </p>
+      ) : null}
       {evaluations.length < 3 ? (
         <p className="warn-line no-print" role="status" style={{ marginTop: 0 }}>
           후보가 {evaluations.length}곳뿐입니다. 비교표는 그대로 계산되지만 3곳 이상일 때 차이를 보기 좋습니다.{' '}
@@ -127,7 +138,7 @@ export function EvaluationPanel({
           <div>
             <h3 id="eval-title">가중 평가표</h3>
             <p className="panel-note">
-              행은 평가 항목, 열은 후보입니다. 회색 칸에 견적가·평점·메모를 직접 입력하면 종합점수가 바로 바뀝니다.
+              행은 평가 항목, 열은 후보입니다. 표 안에 견적가·평점·메모를 직접 입력하면 종합점수가 바로 바뀝니다.
             </p>
           </div>
           <span className="tag">기준 주차 {weekStart}</span>
@@ -268,7 +279,7 @@ export function EvaluationPanel({
                     />
                     <span className="unit">만원/년</span>
                   </div>
-                  {input.costAnnual !== null && input.costAnnual > 0 ? (
+                  {input.costAnnual !== null ? (
                     <span className="cell-sub">월 환산 {formatManwon(Math.round(input.costAnnual / 12))}</span>
                   ) : null}
                 </div>
@@ -279,7 +290,7 @@ export function EvaluationPanel({
             <div className="eg-rowlabel">
               예산 적합도
               <span className="hint">
-                월 예산 {state.budgetMonthly ? formatManwon(state.budgetMonthly) : '미입력'} 기준
+                월 예산 {state.budgetMonthly !== null ? formatManwon(state.budgetMonthly) : '미입력'} 기준
               </span>
             </div>
             {evaluations.map((ev) => {

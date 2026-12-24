@@ -102,61 +102,117 @@ export function reconcileState(
   picks?: { addId?: string; candidateIds?: string[] },
 ): BuilderState {
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const selected = saved.selectedIds.filter((id) => byId.has(id)).slice(0, SHORTLIST_MAX);
+  const savedIds = Array.isArray(saved.selectedIds)
+    ? saved.selectedIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  // Preserve the buyer's saved shortlist exactly — 0, 1 or 2 picks included. Padding it
+  // back to 3 silently changed the shortlist the buyer chose every time the page reloaded.
+  const selected = savedIds.filter((id) => byId.has(id)).slice(0, SHORTLIST_MAX);
+
+  // A shared /b/[id] link (?add=) only works when the brand is in this week's visible rows.
+  // An unknown id or one outside the top rows must never occupy a shortlist slot.
+  const addId = typeof picks?.addId === 'string' && byId.has(picks.addId) ? picks.addId : undefined;
+  if (addId && !selected.includes(addId)) {
+    if (selected.length >= SHORTLIST_MAX) {
+      selected[selected.length - 1] = addId;
+    } else {
+      selected.push(addId);
+    }
+  }
+
   const push = (id: string) => {
     if (selected.length >= SHORTLIST_MAX) return;
     if (byId.has(id) && !selected.includes(id)) selected.push(id);
   };
-  if (picks?.addId) {
-    if (selected.includes(picks.addId)) {
-      // already present
-    } else if (selected.length >= SHORTLIST_MAX) {
-      selected[selected.length - 1] = picks.addId;
-    } else {
-      selected.push(picks.addId);
-    }
-  }
   if (picks?.candidateIds?.length) picks.candidateIds.forEach(push);
-  if (selected.length === 0 && !picks?.addId && !picks?.candidateIds?.length) {
+
+  // If every saved pick dropped out of this week's top rows, start from the default shortlist.
+  if (savedIds.length > 0 && selected.length === 0) {
     rows.slice(0, SHORTLIST_DEFAULT).forEach((r) => push(r.id));
-  } else {
-    const hasPicks = Boolean(picks?.addId || picks?.candidateIds?.length);
-    const target = hasPicks ? SHORTLIST_MAX : Math.min(SHORTLIST_MAX, Math.max(SHORTLIST_MIN, selected.length));
-    for (const row of rows) {
-      if (selected.length >= target) break;
-      push(row.id);
-    }
   }
 
-  // Keep the saved requirement list; append any template items the buyer has not seen yet.
-  const requirements = [...saved.requirements];
+  // Keep the saved requirement list (validated) and append any template items not seen yet.
+  const requirements: Requirement[] = [];
+  const savedRequirements = Array.isArray(saved.requirements) ? saved.requirements : [];
+  for (const item of savedRequirements) {
+    if (!item || typeof item !== 'object') continue;
+    const req = item as Partial<Requirement>;
+    if (typeof req.id !== 'string' || typeof req.label !== 'string') continue;
+    if (req.id.length < 1 || req.id.length > 100 || requirements.some((r) => r.id === req.id)) continue;
+    requirements.push({ id: req.id, label: req.label.slice(0, 80), included: req.included !== false });
+  }
   for (const seed of seeds) {
     if (!requirements.some((r) => r.id === seed.id || r.label === seed.label)) {
       requirements.push({ id: seed.id, label: seed.label, included: true });
     }
   }
 
-  const candidates: Record<string, CandidateState> = {};
-  for (const id of selected) {
-    const prev = saved.candidates?.[id];
-    candidates[id] = prev
-      ? {
-          costAnnual: prev.costAnnual ?? null,
-          ease: prev.ease ?? null,
-          support: prev.support ?? null,
-          features: { ...(prev.features ?? {}) },
-          note: prev.note ?? '',
-        }
-      : emptyCandidateState();
+  const weights = { ...DEFAULT_WEIGHTS };
+  const savedWeights =
+    saved.weights && typeof saved.weights === 'object' ? (saved.weights as Record<string, unknown>) : null;
+  if (savedWeights) {
+    for (const id of Object.keys(DEFAULT_WEIGHTS) as DimensionId[]) {
+      const raw = savedWeights[id];
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        weights[id] = Math.min(100, Math.max(0, Math.round(raw)));
+      }
+    }
   }
 
+  const candidates: Record<string, CandidateState> = {};
+  for (const id of selected) {
+    candidates[id] = sanitizeCandidate(saved.candidates?.[id]);
+  }
+
+  const budget = toFiniteNumber(saved.budgetMonthly);
+  const seats = toFiniteNumber(saved.seats);
+  const savedBuyer = saved.buyer && typeof saved.buyer === 'object' ? saved.buyer : null;
+
   return {
-    ...saved,
+    version: 1,
     weekStart,
     selectedIds: selected,
+    budgetMonthly: budget !== null && budget >= 0 ? budget : null,
+    seats: seats !== null && seats >= 0 ? Math.round(seats) : null,
+    deployment: isDeploymentValue(saved.deployment) ? saved.deployment : '',
+    weights,
     requirements,
     candidates,
-    weights: { ...DEFAULT_WEIGHTS, ...(saved.weights ?? {}) },
+    buyer: {
+      org: typeof savedBuyer?.org === 'string' ? savedBuyer.org.slice(0, 80) : '',
+      contact: typeof savedBuyer?.contact === 'string' ? savedBuyer.contact.slice(0, 100) : '',
+      dueDate: typeof savedBuyer?.dueDate === 'string' ? savedBuyer.dueDate.slice(0, 10) : '',
+    },
+    updatedAt: typeof saved.updatedAt === 'string' ? saved.updatedAt : new Date().toISOString(),
+  };
+}
+
+function isDeploymentValue(value: unknown): value is DeploymentValue {
+  return value === '' || value === 'cloud' || value === 'onprem' || value === 'either';
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function sanitizeCandidate(prev: unknown): CandidateState {
+  if (!prev || typeof prev !== 'object') return emptyCandidateState();
+  const p = prev as Partial<CandidateState>;
+  const cost = toFiniteNumber(p.costAnnual);
+  const ease = toFiniteNumber(p.ease);
+  const support = toFiniteNumber(p.support);
+  const features: Record<string, FeatureState> = {};
+  if (p.features && typeof p.features === 'object') {
+    for (const [key, value] of Object.entries(p.features)) {
+      if (value === 'confirmed' || value === 'unconfirmed' || value === 'missing') features[key] = value;
+    }
+  }
+  return {
+    costAnnual: cost !== null && cost >= 0 ? cost : null,
+    ease: ease !== null && ease >= 1 && ease <= 5 ? ease : null,
+    support: support !== null && support >= 1 && support <= 5 ? support : null,
+    features,
+    note: typeof p.note === 'string' ? p.note.slice(0, 500) : '',
   };
 }
 
@@ -214,9 +270,15 @@ export function evaluateShortlist(state: BuilderState, rows: RankingRow[]): Cand
     // 1) AI 노출 신뢰도 — relative GenRank score within this shortlist (best = 100)
     const exposure = maxScore > 0 ? round1(clamp((row.score / maxScore) * 100, 0, 100)) : null;
 
-    // 2) 예산 적합도 — annual quote vs 12 × monthly budget
+    // 2) 예산 적합도 — annual quote vs 12 × monthly budget. 0 is a real value on both
+    //    sides: a 0-won quote fits any budget, and a 0 budget only fits a 0-won quote.
     let budget: number | null = null;
-    if (state.budgetMonthly !== null && state.budgetMonthly > 0 && input.costAnnual !== null && input.costAnnual > 0) {
+    if (
+      state.budgetMonthly !== null &&
+      state.budgetMonthly >= 0 &&
+      input.costAnnual !== null &&
+      input.costAnnual >= 0
+    ) {
       const annualBudget = state.budgetMonthly * 12;
       budget =
         input.costAnnual <= annualBudget
@@ -284,18 +346,30 @@ export function evaluateShortlist(state: BuilderState, rows: RankingRow[]): Cand
   const ranked = evaluations
     .filter((e) => e.total !== null)
     .slice()
-    .sort((a, b) => (b.total as number) - (a.total as number));
+    .sort((a, b) => (b.total as number) - (a.total as number) || a.row.rank - b.row.rank);
+  // Competition ranking: ties share a rank and the next candidate skips the tied places (1, 1, 3).
+  let previousTotal: number | null = null;
   let currentRank = 0;
-  let prevTotal: number | null = null;
-  ranked.forEach((e) => {
-    if (prevTotal === null || e.total !== prevTotal) {
-      currentRank += 1;
-      prevTotal = e.total;
+  ranked.forEach((e, index) => {
+    if (previousTotal === null || e.total !== previousTotal) {
+      currentRank = index + 1;
+      previousTotal = e.total;
     }
     e.rankByTotal = currentRank;
   });
 
   return evaluations;
+}
+
+/** Display order: complete evaluations by score (ties keep GenRank order), then incomplete by GenRank rank. */
+export function sortEvaluations(evaluations: CandidateEvaluation[]): CandidateEvaluation[] {
+  return evaluations.slice().sort((a, b) => {
+    if (a.total === null && b.total === null) return a.row.rank - b.row.rank;
+    if (a.total === null) return 1;
+    if (b.total === null) return -1;
+    if (b.total !== a.total) return b.total - a.total;
+    return a.row.rank - b.row.rank;
+  });
 }
 
 export function setFeatureState(

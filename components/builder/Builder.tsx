@@ -23,6 +23,7 @@ import {
   evaluateShortlist,
   normalizeWeights,
   reconcileState,
+  sortEvaluations,
   type BuilderState,
   type CandidateState,
 } from '@/lib/scoring';
@@ -96,11 +97,13 @@ export function Builder(props: BuilderProps) {
     didLoad.current = true;
 
     let nextNotice: string | null = null;
+    let parsedState: BuilderState | null = null;
     try {
       const raw = window.localStorage.getItem(storageKey);
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (isBuilderState(parsed)) {
+          parsedState = parsed;
           const reconciled = reconcileState(parsed, rows, seedRequirements, weekStart, picks);
           setState(reconciled);
           if (parsed.weekStart && parsed.weekStart !== weekStart) {
@@ -114,7 +117,18 @@ export function Builder(props: BuilderProps) {
 
     if (picks.addId) {
       const added = rows.find((r) => r.id === picks.addId);
-      if (added) {
+      if (!added) {
+        nextNotice = `추가할 브랜드를 이번 주 순위 상위 ${rows.length}곳에서 찾지 못해 숏리스트에 넣지 않았습니다.`;
+      } else if (parsedState) {
+        const validSaved = parsedState.selectedIds.filter((id) => rows.some((r) => r.id === id));
+        if (validSaved.includes(added.id)) {
+          nextNotice = `${added.name} 브랜드는 이미 숏리스트에 포함되어 있습니다.`;
+        } else if (validSaved.length >= SHORTLIST_MAX) {
+          nextNotice = `숏리스트가 ${SHORTLIST_MAX}곳으로 가득 차 마지막 후보를 ${added.name} 브랜드로 교체했습니다.`;
+        } else {
+          nextNotice = `${added.name} 브랜드를 숏리스트에 반영했습니다.`;
+        }
+      } else {
         nextNotice = `${added.name} 브랜드를 숏리스트에 반영했습니다.`;
       }
     }
@@ -137,8 +151,7 @@ export function Builder(props: BuilderProps) {
   const normalizedWeights = useMemo(() => normalizeWeights(state.weights), [state.weights]);
 
   const leader = useMemo(() => {
-    const ranked = evaluations.filter((e) => e.total !== null).sort((a, b) => (b.total as number) - (a.total as number));
-    return ranked[0] ?? null;
+    return sortEvaluations(evaluations).find((e) => e.total !== null) ?? null;
   }, [evaluations]);
 
   const includedRequirements = state.requirements.filter((r) => r.included);
@@ -363,6 +376,7 @@ export function Builder(props: BuilderProps) {
             weekStart={weekStart}
             methodologyVersion={methodologyVersion}
             totalBrands={totalBrands}
+            rankedCount={rows.length}
             state={state}
             evaluations={evaluations}
             normalizedWeights={normalizedWeights}
