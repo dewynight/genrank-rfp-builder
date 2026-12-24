@@ -2,6 +2,8 @@
 
 GenRank.com 2027 개발 트랙 공모전 출품작 **1안** — GenRank.com API v2의 AI 추천 순위 데이터를 구매 담당자·소상공인의 실제 조달 워크플로에 쓰는 Next.js(App Router, TypeScript) MVP입니다.
 
+**라이브 데모**: https://genrank-rfp-builder.vercel.app/ · **저장소**: https://github.com/dewynight/genrank-rfp-builder
+
 > 데이터 출처: **Source: GenRank.com** — 순위, 점수, 질문, 인용 출처, 사이트 정보는 GenRank.com API v2 응답을 그대로 사용합니다. 앱이 순위 숫자를 지어내는 경로는 없습니다. API 키가 없으면 `API_KEY_MISSING` 안내 화면만 표시합니다.
 
 ## 무엇을 하는 앱인가
