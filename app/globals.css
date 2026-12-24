@@ -1986,6 +1986,12 @@ input[type="range"] {
     print-color-adjust: exact;
   }
 
+  p,
+  li {
+    orphans: 3;
+    widows: 3;
+  }
+
   .site-header,
   .site-footer,
   .no-print,
