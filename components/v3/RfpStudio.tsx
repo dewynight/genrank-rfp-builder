@@ -1,8 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import {
+  buildFlipDiagnosis,
+  flipBadgeText,
+  flipBlindSpotLine,
+  flipShareLine,
+  flipShockLine,
+  type FlipRow,
+} from '@/lib/flip';
 import { formatNumber, formatScore, rankDelta } from '@/lib/format';
 import {
   STUDIO_DEFAULTS,
@@ -16,49 +24,169 @@ import {
   sortStudioScores,
   type StudioCategoryData,
 } from '@/lib/studio';
+import {
+  buildFlipOgUrl,
+  buildStudioShareQuery,
+  type StudioShareState,
+} from '@/lib/studio-params';
 import { genrankCategoryUrl, genrankEntityUrl, genrankQuestionUrl } from '@/lib/urls';
 
 interface Props {
   categories: StudioCategoryData[];
   /** YYYY-MM-DD (KST), computed on the server so SSR and hydration match. */
   today: string;
+  /** Validated share-link state (URL params) so SSR renders the exact shared card. */
+  initialState?: StudioShareState | null;
 }
 
 function manwon(value: number): string {
   return `${formatNumber(value, 0)}만원`;
 }
 
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to execCommand
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function FlipBadge({ flip, weightedRank }: { flip: FlipRow; weightedRank: number }) {
+  return (
+    <span
+      key={`fb-${flip.row.id}-${weightedRank}`}
+      className={`ed-flipbadge flip-${flip.direction}`}
+      title={`GenRank ${flip.row.rank}위 → 예시 ${weightedRank}위`}
+    >
+      {flipBadgeText(flip)}
+    </span>
+  );
+}
+
 /**
- * v3 editorial split-pane workbench.
+ * v4 Rank-Flip workbench (editorial split-pane).
  *
- * Left: category tabs, budget / seats / weighting-focus sliders, candidate toggles.
- * Right: a live A4 "paper" RFP that is re-typeset on every change — weighted scores and
- * order, per-seat budget line and confirmation questions all recalculate in place.
- * Every vendor number comes from GenRank.com API v2 rows passed in from the server.
+ * Left: headline, live "역전 진단(Rank-Flip)" verdict, category tabs, budget / seats /
+ * weighting-focus sliders, candidate toggles, and a one-click share card.
+ * Right: a live A4 "paper" RFP that is re-typeset on every change. Flipped rows carry an
+ * emerald (up) or vermilion (down) badge that pops when the order changes.
+ *
+ * Every vendor number comes from GenRank.com API v2 rows passed in from the server; the
+ * weighted order is a labelled sample evaluation, not GenRank's official ranking.
  */
-export function RfpStudio({ categories, today }: Props) {
-  const [activeKey, setActiveKey] = useState(categories[0]?.key ?? '');
-  const [budget, setBudget] = useState<number>(STUDIO_DEFAULTS.budget);
-  const [seats, setSeats] = useState<number>(STUDIO_DEFAULTS.seats);
-  const [focus, setFocus] = useState<number>(STUDIO_DEFAULTS.focus);
+export function RfpStudio({ categories, today, initialState }: Props) {
+  const initialKey =
+    initialState && categories.some((c) => c.key === initialState.categoryKey)
+      ? initialState.categoryKey
+      : categories[0]?.key ?? '';
+  const [activeKey, setActiveKey] = useState(initialKey);
+  const [budget, setBudget] = useState<number>(initialState?.budget ?? STUDIO_DEFAULTS.budget);
+  const [seats, setSeats] = useState<number>(initialState?.seats ?? STUDIO_DEFAULTS.seats);
+  const [focus, setFocus] = useState<number>(initialState?.focus ?? STUDIO_DEFAULTS.focus);
   const [picked, setPicked] = useState<Record<string, string[]>>(() => {
     const initial: Record<string, string[]> = {};
     for (const category of categories) {
       initial[category.key] = category.rows.slice(0, STUDIO_SHORTLIST_MAX).map((r) => r.id);
     }
+    if (initialState && initialState.picks.length >= STUDIO_SHORTLIST_MIN) {
+      const valid = new Set(
+        (categories.find((c) => c.key === initialState.categoryKey)?.rows ?? []).map((r) => r.id),
+      );
+      const picks = initialState.picks.filter((id) => valid.has(id)).slice(0, STUDIO_SHORTLIST_MAX);
+      if (picks.length >= STUDIO_SHORTLIST_MIN) initial[initialState.categoryKey] = picks;
+    }
     return initial;
   });
 
-  const category = categories.find((c) => c.key === activeKey) ?? categories[0];
+  const [shareOpen, setShareOpen] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'link' | 'line' | 'error'>('idle');
+  const [origin, setOrigin] = useState('');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+    return () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    };
+  }, []);
+
+  // Keep the address bar in sync so "copy URL" always restores the exact card.
+  const activeCategory = categories.find((c) => c.key === activeKey) ?? categories[0];
+  const activePickedIds = picked[activeCategory?.key ?? ''] ?? [];
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeCategory) return;
+    const query = buildStudioShareQuery({
+      categoryKey: activeCategory.key,
+      budget,
+      seats,
+      focus,
+      picks: activePickedIds,
+    });
+    const next = `${window.location.pathname}?${query}${window.location.hash || ''}`;
+    window.history.replaceState(null, '', next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategory?.key, budget, seats, focus, activePickedIds.join(',')]);
+
+  useEffect(() => {
+    if (!shareOpen) return;
+    lastFocusRef.current = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShareOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      lastFocusRef.current?.focus?.();
+    };
+  }, [shareOpen]);
+
+  const category = activeCategory;
   if (!category) return null;
 
-  const pickedIds = picked[category.key] ?? [];
+  const pickedIds = activePickedIds;
   const selectedRows = category.rows.filter((r) => pickedIds.includes(r.id));
   const leaderScore = category.rows[0]?.score ?? 0;
   const scores = scoreStudioCandidates(selectedRows, focus, leaderScore);
   const ordered = sortStudioScores(scores);
   const perSeat = perSeatBudgetManwon(budget, seats);
   const questions = buildStudioQuestions(category.seeds, seats, perSeat);
+  const diag = buildFlipDiagnosis(category, pickedIds, focus);
+  const flipById = new Map<string, FlipRow>((diag?.flips ?? []).map((f) => [f.row.id, f]));
+
+  const shareState: StudioShareState = {
+    categoryKey: category.key,
+    budget,
+    seats,
+    focus,
+    picks: pickedIds,
+  };
+  const shareQuery = buildStudioShareQuery(shareState);
+  const shareUrl = `${origin}/?${shareQuery}#studio`;
+  const ogUrl = buildFlipOgUrl(shareState);
+  const shareLine = diag ? flipShareLine(diag, shareUrl) : '';
+  const shockLine = diag ? flipShockLine(diag) : '';
+  const blindLine = diag ? flipBlindSpotLine(diag) : null;
 
   function toggleCandidate(id: string) {
     setPicked((prev) => {
@@ -72,6 +200,13 @@ export function RfpStudio({ categories, today }: Props) {
     });
   }
 
+  async function handleCopy(text: string, kind: 'link' | 'line') {
+    const ok = await copyText(text);
+    setCopyState(ok ? kind : 'error');
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyState('idle'), 2200);
+  }
+
   const docNo = `RFP-${category.weekStart.replace(/-/g, '')}-${STUDIO_TAB_CODE[category.key] ?? 'CAT'}`;
   const pickedCount = pickedIds.length;
 
@@ -79,16 +214,88 @@ export function RfpStudio({ categories, today }: Props) {
     <div className="ed-studio-grid">
       {/* ---------------- Left: controls ---------------- */}
       <div className="ed-controls">
-        <p className="ed-kicker">RFP WORKBENCH · 이번 주 실제 데이터</p>
+        <p className="ed-kicker">RANK-FLIP WORKBENCH · 이번 주 실제 데이터</p>
         <h1 className="ed-h1">
-          이번 주 순위로,
+          AI 추천 1위가,
           <br />
-          견적 요청서를 조판합니다.
+          우리 조건의 1위일까.
         </h1>
         <p className="ed-lead">
-          예산·좌석·평가 중점을 움직여 보세요. GenRank.com 한국 인덱스 {category.weekStart} 주차 상위 8곳에서
-          후보를 고르면, 오른쪽 견적 요청서(RFP)가 그 자리에서 다시 계산됩니다.
+          예산·좌석·평가 중점을 움직이면 GenRank.com 주간 순위와 우리 조건의 예시 순위가 어디서 갈라지는지 바로
+          보입니다. 오른쪽 견적 요청서(RFP)는 그때마다 다시 조판됩니다.
         </p>
+
+        {diag ? (
+          <section
+            className={`ed-flip${diag.leaderChanged ? ' is-leader-flip' : ''}`}
+            id="flip-verdict"
+            aria-label="역전 진단 — AI 추천 순위와 우리 조건 예시 순위 비교"
+          >
+            <div className="ed-flip-head">
+              <span className="ed-flip-kicker">역전 진단 · RANK-FLIP</span>
+              <span className="ed-flip-meta">
+                {category.tab} · {category.weekStart} · 노출 {focus} : 모멘텀 {100 - focus}
+              </span>
+            </div>
+
+            <div className="ed-flip-hero">
+              <div className="ed-flip-hero-main">
+                <span className="ed-flip-hero-label">우리 조건 예시 1위</span>
+                <strong className="ed-flip-hero-name">{diag.weightedLeader.row.name}</strong>
+                <span className="ed-flip-hero-note">
+                  GenRank {diag.weightedLeader.row.rank}위 → 예시 1위 · 가중{' '}
+                  {formatNumber(diag.weightedLeader.weighted, 1)}점
+                </span>
+              </div>
+              <div className="ed-flip-count" aria-live="polite">
+                <strong className="num">{diag.flips.length}</strong>
+                <span>곳 역전</span>
+              </div>
+            </div>
+
+            <p className="ed-flip-shock">{shockLine}</p>
+
+            {diag.flips.length > 0 ? (
+              <ul className="ed-flip-chips">
+                {diag.flips.slice(0, 4).map((f) => (
+                  <li
+                    key={`chip-${f.row.id}-${f.weightedRank}`}
+                    className={`ed-flip-chip flip-${f.direction}`}
+                  >
+                    <span className="ed-flip-chip-name">{f.row.name}</span>
+                    <span className="num">
+                      {f.row.rank}→{f.weightedRank}
+                    </span>
+                    <b>
+                      {f.direction === 'up' ? '▲' : '▼'}
+                      {Math.abs(f.delta)}
+                    </b>
+                  </li>
+                ))}
+                {diag.flips.length > 4 ? (
+                  <li className="ed-flip-chip is-more num">+{diag.flips.length - 4}곳</li>
+                ) : null}
+              </ul>
+            ) : (
+              <p className="ed-flip-none">선택한 후보의 순서가 GenRank 순위와 같습니다.</p>
+            )}
+
+            {blindLine ? <p className="ed-flip-blind">{blindLine}</p> : null}
+
+            <div className="ed-flip-actions">
+              <button type="button" className="btn btn-primary ed-flip-share" onClick={() => setShareOpen(true)}>
+                역전 카드 공유
+              </button>
+              <button
+                type="button"
+                className="ed-textlink ed-flip-copy"
+                onClick={() => handleCopy(shareLine, 'line')}
+              >
+                {copyState === 'line' ? '한 줄 요약 복사됨 ✓' : '한 줄 요약 복사'}
+              </button>
+            </div>
+          </section>
+        ) : null}
 
         <div className="ed-tabs" role="tablist" aria-label="도입 카테고리 선택">
           {categories.map((c) => {
@@ -316,7 +523,7 @@ export function RfpStudio({ categories, today }: Props) {
                 <span className="ed-sec-n">02</span>후보 평가
               </span>
               <span className="ed-sec-side">
-                노출 {focus}% · 모멘텀 {100 - focus}% 가중
+                노출 {focus}% · 모멘텀 {100 - focus}% 가중 · 역전 {diag?.flips.length ?? 0}곳
               </span>
             </h3>
             {ordered.length === 0 ? (
@@ -334,9 +541,16 @@ export function RfpStudio({ categories, today }: Props) {
                 <tbody>
                   {ordered.map((score) => {
                     const delta = rankDelta(score.row.rank, score.row.previous_rank);
+                    const flip = flipById.get(score.row.id);
                     return (
-                      <tr key={score.row.id}>
-                        <td className="num ed-pt-rank">{score.weightedRank}</td>
+                      <tr
+                        key={score.row.id}
+                        className={flip ? `is-flip-${flip.direction}` : undefined}
+                      >
+                        <td className="num ed-pt-rank">
+                          <span className="ed-pt-ranknum">{score.weightedRank}</span>
+                          {flip ? <FlipBadge flip={flip} weightedRank={score.weightedRank} /> : null}
+                        </td>
                         <td>
                           <strong>{score.row.name}</strong>
                           <span className="ed-pt-sub">
@@ -363,7 +577,9 @@ export function RfpStudio({ categories, today }: Props) {
             )}
             <p className="ed-paper-note">
               가중 점수 = (노출 신뢰도 × {focus} + 모멘텀 × {100 - focus}) ÷ 100 · 노출 신뢰도 = 이번 주 GenRank
-              점수 ÷ 1위 점수({formatScore(leaderScore)}) × 100 · 모멘텀 = 50 + (전주 순위 − 이번 주 순위) × 10
+              점수 ÷ 1위 점수({formatScore(leaderScore)}) × 100 · 모멘텀 = 50 + (전주 순위 − 이번 주 순위) × 10.
+              역전 배지는 선택한 후보 안에서의 GenRank 순서와 예시 가중 순서가 달라진 곳입니다(예시 가중 평가이며
+              GenRank.com 공식 순위와 별개).
             </p>
           </section>
 
@@ -444,6 +660,146 @@ export function RfpStudio({ categories, today }: Props) {
           </a>
         </div>
       </div>
+
+      {/* ---------------- Share card modal ---------------- */}
+      {shareOpen && diag ? (
+        <div
+          className="ed-share-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShareOpen(false);
+          }}
+        >
+          <div
+            className="ed-share-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-title"
+            ref={dialogRef}
+            tabIndex={-1}
+          >
+            <button
+              type="button"
+              className="ed-share-close"
+              onClick={() => setShareOpen(false)}
+              aria-label="공유 카드 닫기"
+            >
+              ×
+            </button>
+
+            <p className="ed-share-kicker">공유 카드 미리보기 · RANK-FLIP CARD</p>
+            <h2 id="share-title" className="ed-share-title">
+              우리 팀 AI 추천 역전 카드
+            </h2>
+            <p className="ed-share-rule">
+              {category.name} · GenRank.com {category.weekStart} 주차 · 방법론 v{category.methodologyVersion} · 노출{' '}
+              {focus} : 모멘텀 {100 - focus}
+            </p>
+
+            <div className="ed-share-duel">
+              <div className="ed-share-side">
+                <span className="ed-share-label">AI 추천 1위 (GenRank)</span>
+                <strong>{diag.topLeader.name}</strong>
+                <span className="ed-share-sub">
+                  {formatScore(diag.topLeader.score)}점 · GenRank 1위
+                </span>
+              </div>
+              <span className="ed-share-arrow" aria-hidden="true">
+                →
+              </span>
+              <div className={`ed-share-side${diag.leaderChanged ? ' is-flip' : ''}`}>
+                <span className="ed-share-label">우리 조건 예시 1위</span>
+                <strong>{diag.weightedLeader.row.name}</strong>
+                <span className="ed-share-sub">
+                  GenRank {diag.weightedLeader.row.rank}위 → 예시 1위 · 가중{' '}
+                  {formatNumber(diag.weightedLeader.weighted, 1)}점
+                </span>
+              </div>
+            </div>
+
+            <p className="ed-share-shock">{shockLine}</p>
+
+            {diag.flips.length > 0 ? (
+              <ul className="ed-share-flips">
+                {diag.flips.slice(0, 5).map((f) => (
+                  <li key={`sf-${f.row.id}`} className={`flip-${f.direction}`}>
+                    <span className="ed-share-flip-name">{f.row.name}</span>
+                    <span className="num">
+                      GenRank {f.row.rank}위 → 예시 {f.weightedRank}위
+                    </span>
+                    <b>
+                      {f.direction === 'up' ? '▲' : '▼'}
+                      {Math.abs(f.delta)}
+                    </b>
+                  </li>
+                ))}
+                {diag.flips.length > 5 ? (
+                  <li className="is-more num">+{diag.flips.length - 5}곳</li>
+                ) : null}
+              </ul>
+            ) : (
+              <p className="ed-share-none">선택한 후보의 순서가 GenRank 순위와 같습니다.</p>
+            )}
+
+            {blindLine ? <p className="ed-share-blind">{blindLine}</p> : null}
+
+            <p className="ed-share-settings num">
+              월 예산 {manwon(budget)} · {formatNumber(seats, 0)}석 · 후보 {pickedCount}곳 (
+              {pickedIds
+                .map((id) => category.rows.find((r) => r.id === id)?.name ?? '')
+                .filter(Boolean)
+                .join(', ')}
+              )
+            </p>
+
+            <figure className="ed-share-og">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={ogUrl} alt={`${category.name} 역전 카드 OG 이미지`} width={1200} height={630} />
+              <figcaption>링크를 공유할 때 자동으로 붙는 동적 OG 카드입니다(1200×630).</figcaption>
+            </figure>
+
+            <div className="ed-share-copy">
+              <label htmlFor="share-url">재현 URL (이 상태를 그대로 다시 엽니다)</label>
+              <div className="ed-share-field">
+                <input
+                  id="share-url"
+                  type="text"
+                  readOnly
+                  value={shareUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button type="button" onClick={() => handleCopy(shareUrl, 'link')}>
+                  {copyState === 'link' ? '링크 복사됨 ✓' : '링크 복사'}
+                </button>
+              </div>
+            </div>
+
+            <div className="ed-share-copy">
+              <label htmlFor="share-line">슬랙·카톡 한 줄 요약</label>
+              <div className="ed-share-field is-line">
+                <textarea
+                  id="share-line"
+                  readOnly
+                  rows={3}
+                  value={shareLine}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button type="button" onClick={() => handleCopy(shareLine, 'line')}>
+                  {copyState === 'line' ? '한 줄 복사됨 ✓' : '한 줄 복사'}
+                </button>
+              </div>
+              {copyState === 'error' ? (
+                <p className="ed-share-error">클립보드에 접근할 수 없습니다. 위 텍스트를 길게 눌러 복사해 주세요.</p>
+              ) : null}
+            </div>
+
+            <p className="ed-share-foot">
+              Source: GenRank.com · 예시 가중 평가(GenRank.com 공식 순위 아님) · 가중 = 노출 {focus} + 모멘텀{' '}
+              {100 - focus} · 데이터 {category.weekStart} 주차(방법론 v{category.methodologyVersion})
+            </p>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
