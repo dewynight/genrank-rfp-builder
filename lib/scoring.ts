@@ -69,11 +69,17 @@ export function createDefaultState(
     if (byId.has(id) && !selected.includes(id)) selected.push(id);
   };
 
-  if (picks?.candidateIds?.length) picks.candidateIds.forEach(push);
-  if (picks?.addId) push(picks.addId);
-  for (const row of rows) {
-    if (selected.length >= SHORTLIST_DEFAULT) break;
-    push(row.id);
+  if (picks?.candidateIds?.length) {
+    // A shared URL (?candidates=...) reproduces exactly that shortlist instead of
+    // padding it back up to the default five.
+    picks.candidateIds.forEach(push);
+    if (picks.addId) push(picks.addId);
+  } else {
+    if (picks?.addId) push(picks.addId);
+    for (const row of rows) {
+      if (selected.length >= SHORTLIST_DEFAULT) break;
+      push(row.id);
+    }
   }
   // A shared link may name candidates outside the visible top 50; they are not shown
   // because we cannot attach GenRank data to them, so nothing is forced here.

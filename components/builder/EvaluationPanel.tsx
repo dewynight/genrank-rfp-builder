@@ -152,7 +152,15 @@ export function EvaluationPanel({
                   {ev.row.name}
                 </Link>{' '}
                 <span className="faint" style={{ fontWeight: 400, fontSize: 12 }}>
-                  GenRank {ev.row.rank}위 · {formatScore(ev.row.score)}점
+                  GenRank {ev.row.rank}위 · {formatScore(ev.row.score)}점 ·{' '}
+                  <a
+                    href={genrankEntityUrl(ev.row.slug)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-source"
+                  >
+                    GenRank 리포트 ↗
+                  </a>
                 </span>
               </h4>
               <div className="mobile-metric">
@@ -207,7 +215,7 @@ export function EvaluationPanel({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    GenRank 원문
+                    GenRank 리포트 ↗
                   </a>
                 </div>
               );

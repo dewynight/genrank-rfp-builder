@@ -3,9 +3,23 @@ import Link from 'next/link';
 
 import { ApiKeyMissing } from '@/components/ApiKeyMissing';
 import { ErrorScreen } from '@/components/ErrorScreen';
-import { GenRankError, getRuns, serializeError } from '@/lib/genrank';
-import { CURATED_CATEGORIES } from '@/lib/presets';
+import { HomeInsightsSection } from '@/components/HomeInsightsSection';
+import { MyShortlistPanel } from '@/components/MyShortlistPanel';
+import { SamplePreviewSection } from '@/components/SamplePreviewSection';
+import { WeeklyMoversPanel } from '@/components/WeeklyMoversPanel';
+import { GenRankError, getCategoryQuestions, getCategoryRankings, getRuns, serializeError } from '@/lib/genrank';
+import {
+  COMPARE_CATEGORY_KEYS,
+  SAMPLE_CATEGORY_KEY,
+  buildCategoryInsight,
+  buildSampleCandidates,
+  buildVendorQuestions,
+  type CategoryInsight,
+} from '@/lib/insights';
+import { CURATED_CATEGORIES, getRequirementSeeds } from '@/lib/presets';
+import { genrankCategoryUrl } from '@/lib/urls';
 import type { SerializedGenRankError } from '@/lib/error-types';
+import type { CategoryQuestionsResponse, CategoryRankingsResponse } from '@/lib/types';
 
 import { HomeSearch } from './HomeSearch';
 
@@ -42,6 +56,35 @@ export default async function HomePage() {
     }
   }
 
+  // Real GenRank.com API v2 data for the home page: 4 category comparisons + sample preview.
+  // Every number rendered from here is computed in lib/insights.ts; failures degrade quietly.
+  const [rankResults, questionData] = await Promise.all([
+    Promise.allSettled(
+      COMPARE_CATEGORY_KEYS.map((key) => getCategoryRankings(key, { language: 'ko', limit: 50 })),
+    ),
+    getCategoryQuestions(SAMPLE_CATEGORY_KEY, { language: 'ko', limit: 30 })
+      .then((res) => res.data as CategoryQuestionsResponse)
+      .catch(() => null),
+  ]);
+
+  const rankingsByKey = new Map<string, CategoryRankingsResponse>();
+  COMPARE_CATEGORY_KEYS.forEach((key, index) => {
+    const result = rankResults[index];
+    if (result && result.status === 'fulfilled') {
+      rankingsByKey.set(key, result.value.data);
+    }
+  });
+
+  const insights: CategoryInsight[] = COMPARE_CATEGORY_KEYS.map((key) => rankingsByKey.get(key))
+    .filter((data): data is CategoryRankingsResponse => Boolean(data))
+    .map((data) => buildCategoryInsight(data));
+
+  const sampleData = rankingsByKey.get(SAMPLE_CATEGORY_KEY) ?? null;
+  const sampleInsight = insights.find((i) => i.key === SAMPLE_CATEGORY_KEY) ?? null;
+  const sampleCandidates = sampleData ? buildSampleCandidates(sampleData, 5) : [];
+  const sampleSeeds = getRequirementSeeds(SAMPLE_CATEGORY_KEY);
+  const vendorQuestions = buildVendorQuestions(sampleSeeds, 3);
+
   return (
     <main className="page">
       <section className="hero">
@@ -53,8 +96,20 @@ export default async function HomePage() {
         </h1>
         <p className="lead">
           예산·규모·필수 기능·중요도를 정하면 GenRank.com의 AI 추천 순위를 바탕으로 후보 3~5곳을 비교하고,
-          그대로 보낼 수 있는 RFP 체크리스트와 평가표를 바로 만듭니다.
+          그대로 보낼 수 있는 RFP 체크리스트와 평가표를 바로 만듭니다. 아래에서 이번 주 실제 데이터로 만든
+          평가표·RFP 미리보기와 주간 인사이트를 먼저 확인해 보세요.
         </p>
+        <div className="hero-actions">
+          <a className="btn btn-primary" href="#sample">
+            이번 주 샘플 평가·RFP 보기 ↓
+          </a>
+          <a className="btn" href="#insights">
+            데이터 인사이트 보기
+          </a>
+          <a className="btn" href="#categories">
+            카테고리 고르기
+          </a>
+        </div>
         {edition ? (
           <div className="edition-line">
             <span>
@@ -77,6 +132,32 @@ export default async function HomePage() {
         <HomeSearch />
       </div>
 
+      <SamplePreviewSection
+        insight={sampleInsight}
+        candidates={sampleCandidates}
+        vendorQuestions={vendorQuestions}
+        genrankQuestions={questionData}
+        requirementTotal={sampleSeeds.length}
+      />
+
+      <HomeInsightsSection insights={insights} />
+
+      {insights.length > 0 ? (
+        <section className="section" id="weekly" aria-labelledby="weekly-title">
+          <div className="section-head">
+            <h2 id="weekly-title">매주 다시 오는 이유 — 주간 변동 추적과 내 숏리스트</h2>
+            <span className="sub">
+              GenRank.com은 매주 일요일 새 주차를 측정합니다
+              {edition?.week_start ? ` · ${edition.week_start} 주차 기준` : ''}
+            </span>
+          </div>
+          <div className="two-col">
+            <WeeklyMoversPanel insights={insights} />
+            <MyShortlistPanel currentWeek={edition?.week_start ?? null} />
+          </div>
+        </section>
+      ) : null}
+
       <section className="section" id="categories" aria-labelledby="categories-title">
         <div className="section-head">
           <h2 id="categories-title">바로 시작하기</h2>
@@ -84,14 +165,28 @@ export default async function HomePage() {
         </div>
         <div className="category-grid">
           {CURATED_CATEGORIES.map((cat) => (
-            <Link key={cat.key} href={`/c/${cat.key}`} className="category-card">
-              <span className="group">{cat.group}</span>
-              <span className="name">{cat.name}</span>
-              <span className="blurb">{cat.blurb}</span>
-              <span className="arrow">숏리스트 만들기 →</span>
-            </Link>
+            <div key={cat.key} className="category-card">
+              <Link href={`/c/${cat.key}`} className="card-main">
+                <span className="group">{cat.group}</span>
+                <span className="name">{cat.name}</span>
+                <span className="blurb">{cat.blurb}</span>
+                <span className="arrow">숏리스트 만들기 →</span>
+              </Link>
+              <a
+                className="card-source"
+                href={genrankCategoryUrl(cat.key)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                GenRank 원문 순위 ↗
+              </a>
+            </div>
           ))}
         </div>
+        <p className="insight-basis">
+          모든 카테고리·브랜드 순위와 점수는 GenRank.com 한국 인덱스 API v2 응답에서 가져오며, 각 카드와 페이지에서
+          GenRank.com 원문으로 바로 이동할 수 있습니다. Source: GenRank.com
+        </p>
       </section>
 
       <section className="section" id="how" aria-labelledby="how-title">

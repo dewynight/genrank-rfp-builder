@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { CategoryInsightCards } from '@/components/CategoryInsightCards';
 import { buildChecklistCsv, buildEvaluationCsv } from '@/components/builder/csvExports';
 import { DocumentView } from '@/components/builder/DocumentView';
 import { EvaluationPanel } from '@/components/builder/EvaluationPanel';
@@ -27,6 +28,7 @@ import {
   type BuilderState,
   type CandidateState,
 } from '@/lib/scoring';
+import type { CategoryInsight } from '@/lib/insights';
 import type { CategoryQuestion, RankingRow } from '@/lib/types';
 import { genrankCategoryUrl } from '@/lib/urls';
 
@@ -43,6 +45,7 @@ export interface BuilderProps {
   seedRequirements: RequirementSeed[];
   initialAdd?: string;
   initialCandidates?: string[];
+  insight?: CategoryInsight | null;
 }
 
 type TabId = 'shortlist' | 'requirements' | 'evaluation' | 'document';
@@ -74,6 +77,7 @@ export function Builder(props: BuilderProps) {
     seedRequirements,
     initialAdd,
     initialCandidates,
+    insight,
   } = props;
 
   const storageKey = `genrank-rfp-builder:v1:${categoryKey}`;
@@ -89,7 +93,24 @@ export function Builder(props: BuilderProps) {
   const [tab, setTab] = useState<TabId>('shortlist');
   const [notice, setNotice] = useState<string | null>(null);
   const [limitMessage, setLimitMessage] = useState<string | null>(null);
+  const [shareState, setShareState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const didLoad = useRef(false);
+
+  // Weekly change badge: count this week's rank moves across the visible top rows.
+  const weekChange = useMemo(() => {
+    let up = 0;
+    let down = 0;
+    let flat = 0;
+    let fresh = 0;
+    for (const r of rows) {
+      if (r.previous_rank === null || r.previous_rank === undefined) fresh += 1;
+      else if (r.previous_rank > r.rank) up += 1;
+      else if (r.previous_rank < r.rank) down += 1;
+      else flat += 1;
+    }
+    return { up, down, flat, fresh };
+  }, [rows]);
 
   // 1) Load saved inputs from this browser once, reconciled with the current week's rankings.
   useEffect(() => {
@@ -205,6 +226,20 @@ export function Builder(props: BuilderProps) {
     }
   }
 
+  async function copyShareLink() {
+    const ids = state.selectedIds;
+    const query = ids.length > 0 ? `?candidates=${ids.map((id) => encodeURIComponent(id)).join(',')}` : '';
+    const url = `${window.location.origin}/c/${encodeURIComponent(categoryKey)}${query}`;
+    setShareUrl(url);
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareState('copied');
+      window.setTimeout(() => setShareState('idle'), 4000);
+    } catch {
+      setShareState('error');
+    }
+  }
+
   function downloadCsv(filename: string, csv: string) {
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -259,17 +294,44 @@ export function Builder(props: BuilderProps) {
               <span>방법론 v{methodologyVersion}</span>
               <span>순위 브랜드 {formatInt(totalBrands)}곳 중 상위 {rows.length}곳 표시</span>
               <span>이전 주차 {previousWeek}</span>
+              <span className="meta-change">
+                전주 대비{' '}
+                <strong className="delta-up">▲{weekChange.up + weekChange.fresh}</strong>{' '}
+                <strong className="delta-down">▼{weekChange.down}</strong>{' '}
+                <span className="faint">변동 없음 {weekChange.flat}</span>
+              </span>
             </div>
           </div>
-          <a
-            className="source-chip"
-            href={genrankCategoryUrl(categoryKey)}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            GenRank.com 원문 순위 (Source)
-          </a>
+          <div className="title-actions">
+            <a
+              className="source-chip"
+              href={genrankCategoryUrl(categoryKey)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GenRank 원문 순위 ↗ (Source: GenRank.com)
+            </a>
+            <button type="button" className="btn btn-sm" onClick={copyShareLink}>
+              {shareState === 'copied' ? '링크 복사됨 ✓' : '공유 링크 복사'}
+            </button>
+          </div>
         </div>
+
+        {shareState === 'copied' ? (
+          <p className="notice-line no-print" role="status">
+            <span>이 숏리스트({state.selectedIds.length}곳)를 그대로 여는 공유 링크를 복사했습니다.</span>
+          </p>
+        ) : null}
+        {shareState === 'error' && shareUrl ? (
+          <p className="warn-line no-print" role="status">
+            <span>
+              클립보드에 접근하지 못했습니다. 아래 주소를 직접 복사해 주세요:{' '}
+              <span className="inline-code">{shareUrl}</span>
+            </span>
+          </p>
+        ) : null}
+
+        {insight ? <CategoryInsightCards insight={insight} /> : null}
 
         {notice ? (
           <div className="notice-line" role="status">

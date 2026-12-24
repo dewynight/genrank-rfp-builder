@@ -212,7 +212,11 @@ export function DocumentView({
                       <tr key={ev.id}>
                         <td>
                           {ev.row.name}
-                          <span className="cell-sub">{displayUrl(genrankEntityUrl(ev.row.slug))}</span>
+                          <span className="cell-sub">
+                            <a href={genrankEntityUrl(ev.row.slug)} target="_blank" rel="noopener noreferrer">
+                              {displayUrl(genrankEntityUrl(ev.row.slug))}
+                            </a>
+                          </span>
                         </td>
                         <td className="num">
                           {ev.row.rank} / {totalBrands.toLocaleString('en-US')}
@@ -298,7 +302,15 @@ export function DocumentView({
                   <h4>
                     {index + 1}. {ev.row.name}{' '}
                     <span className="faint" style={{ fontWeight: 400 }}>
-                      (GenRank {ev.row.rank}위{ev.total !== null ? ` · 자체 평가 ${formatNumber(ev.total, 1)}점` : ''})
+                      (GenRank {ev.row.rank}위{ev.total !== null ? ` · 자체 평가 ${formatNumber(ev.total, 1)}점` : ''}){' '}
+                      <a
+                        className="inline-source no-print"
+                        href={genrankEntityUrl(ev.row.slug)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        GenRank 리포트 ↗
+                      </a>
                     </span>
                   </h4>
                   {confirmed.length > 0 ? (

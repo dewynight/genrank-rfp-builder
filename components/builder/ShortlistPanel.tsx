@@ -29,6 +29,20 @@ export function ShortlistPanel({ rows, selectedIds, limitMessage, onToggle, onNe
     );
   }, [rows, filter]);
 
+  const weekChange = useMemo(() => {
+    let up = 0;
+    let down = 0;
+    let flat = 0;
+    let fresh = 0;
+    for (const r of rows) {
+      if (r.previous_rank === null || r.previous_rank === undefined) fresh += 1;
+      else if (r.previous_rank > r.rank) up += 1;
+      else if (r.previous_rank < r.rank) down += 1;
+      else flat += 1;
+    }
+    return { up, down, flat, fresh };
+  }, [rows]);
+
   return (
     <div className="builder-stack">
       <section className="panel" aria-labelledby="shortlist-title">
@@ -42,6 +56,18 @@ export function ShortlistPanel({ rows, selectedIds, limitMessage, onToggle, onNe
           </div>
           <span className="tag tag-accent">
             {selectedIds.length} / {SHORTLIST_MAX} 선택
+          </span>
+        </div>
+
+        <div className="mover-summary" aria-label="주차별 순위 변동 배지">
+          <span className="tag">전주 대비 변동 배지</span>
+          <span className="mover-chip">
+            <span className="delta-up">▲ 상승 {weekChange.up + weekChange.fresh}</span>{' '}
+            <span className="delta-down">▼ 하락 {weekChange.down}</span>{' '}
+            <span className="delta-flat">변동 없음 {weekChange.flat}</span>
+            {weekChange.up + weekChange.down + weekChange.fresh === 0 ? (
+              <span className="faint"> · 이번 주 변동 없음(안정적)</span>
+            ) : null}
           </span>
         </div>
 
@@ -152,7 +178,7 @@ export function ShortlistPanel({ rows, selectedIds, limitMessage, onToggle, onNe
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          원문 보기
+                          GenRank 리포트 ↗
                         </a>
                       </td>
                     </tr>

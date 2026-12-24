@@ -12,6 +12,7 @@ import {
   getCategoryRankings,
   serializeError,
 } from '@/lib/genrank';
+import { buildCategoryInsight } from '@/lib/insights';
 import { buildOgUrl } from '@/lib/og';
 import { findCuratedCategory, getRequirementSeeds } from '@/lib/presets';
 import { siteOrigin } from '@/lib/site';
@@ -119,6 +120,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
     const nameEn = data.category.name_en;
     const questions = questionsRes?.data.questions ?? [];
     const seedRequirements = getRequirementSeeds(key);
+    const insight = buildCategoryInsight(data);
 
     const origin = siteOrigin();
     const jsonLd = {
@@ -157,6 +159,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
           seedRequirements={seedRequirements}
           initialAdd={addId}
           initialCandidates={initialCandidates}
+          insight={insight}
         />
         <JsonLd data={jsonLd} />
       </main>

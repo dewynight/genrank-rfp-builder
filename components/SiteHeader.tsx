@@ -18,6 +18,12 @@ export function SiteHeader() {
         </Link>
         <nav className="site-nav" aria-label="주요 메뉴">
           <Link href="/#categories">카테고리</Link>
+          <Link href="/#sample" className="nav-optional">
+            샘플 RFP
+          </Link>
+          <Link href="/#insights" className="nav-optional">
+            인사이트
+          </Link>
           <Link href="/#how" className="nav-optional">
             이용 방법
           </Link>

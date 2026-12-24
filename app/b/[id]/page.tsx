@@ -16,7 +16,7 @@ import {
   formatRate,
   formatScore,
 } from '@/lib/format';
-import { genrankEntityUrl, genrankQuestionUrl, genrankSourcesUrl } from '@/lib/urls';
+import { genrankCategoryUrl, genrankEntityUrl, genrankQuestionUrl, genrankSourcesUrl } from '@/lib/urls';
 import type { EntityOverviewResponse } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -181,8 +181,18 @@ export default async function BrandPage({ params }: PageProps) {
 
         <header className="profile-head">
           <div>
-            <p className="eyebrow">브랜드 실사 프로필</p>
-            <h1>{entity.name}</h1>
+            <p className="eyebrow">브랜드 실사 프로필 · Source: GenRank.com</p>
+            <h1>
+              {entity.name}{' '}
+              <a
+                className="inline-source h1-source"
+                href={genrankHref}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                GenRank 리포트 ↗
+              </a>
+            </h1>
             {entity.aliases.length > 0 ? (
               <p className="profile-aliases">
                 다른 이름: {shownAliases.join(', ')}
@@ -218,11 +228,11 @@ export default async function BrandPage({ params }: PageProps) {
             ) : null}
             <a
               className="btn"
-              href={genrankEntityUrl(entity.slug || entity.id)}
+              href={genrankHref}
               target="_blank"
               rel="noopener noreferrer"
             >
-              GenRank.com 원문
+              GenRank 리포트 ↗
             </a>
           </div>
         </header>
@@ -275,6 +285,7 @@ export default async function BrandPage({ params }: PageProps) {
                         <th className="num">GenRank 점수</th>
                         <th className="num">4주 언급</th>
                         <th className="num">질문 수</th>
+                        <th>GenRank.com</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -292,6 +303,16 @@ export default async function BrandPage({ params }: PageProps) {
                           <td className="num">{formatScore(cat.score)}</td>
                           <td className="num">{formatInt(cat.mentions_4w)}</td>
                           <td className="num">{formatInt(cat.questions)}</td>
+                          <td>
+                            <a
+                              className="icon-link"
+                              href={genrankCategoryUrl(cat.key)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              GenRank 원문 순위 ↗
+                            </a>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
